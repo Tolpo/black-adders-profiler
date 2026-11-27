@@ -1,0 +1,3 @@
+# Give the logged-in local desktop session access to the X52 Pro and uinput.
+SUBSYSTEM=="input", KERNEL=="event[0-9]*", ATTRS{idVendor}=="06a3", ATTRS{idProduct}=="0762", TAG+="uaccess"
+SUBSYSTEM=="misc", KERNEL=="uinput", TAG+="uaccess"
