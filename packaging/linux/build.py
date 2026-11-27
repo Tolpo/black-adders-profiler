@@ -9,16 +9,17 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from black_adders import VERSION
+from black_adders.branding import APP_ICON, HEADER_ICON
 
 APP = "black-adders-profiler"
 RULE = "70-black-adders-profiler.rules"
 PACKAGING = Path(__file__).parent
-DESKTOP = """[Desktop Entry]
+DESKTOP = f"""[Desktop Entry]
 Type=Application
 Name=Black Adders Profiler
 Comment=Editor profilů pro X52 Pro
 Exec=/usr/bin/black-adders-profiler
-Icon=input-gaming
+Icon={APP}
 Terminal=false
 Categories=Game;Utility;
 """
@@ -30,8 +31,10 @@ Maintainer: Black Adders Profiler
 Section: utils
 Priority: optional
 Depends: python3 (>= 3.10), python3-tk, udev
-Description: X52 Pro profile editor and keyboard mapper
+Recommends: python3-gi, gir1.2-ayatanaappindicator3-0.1
+Description: X52 Pro profile editor and input mapper
  Maps X52 Professional HOTAS buttons, hats and axis thresholds to keys.
+ Routes analog axes to a virtual joystick.
 """
 POSTINST = """#!/bin/sh
 set -e
@@ -66,16 +69,26 @@ def ar_entry(name, data):
     return header.encode("ascii") + data + (b"\n" if len(data) % 2 else b"")
 
 
+def application_files():
+    sources = [ROOT / "launch.pyw", ROOT / "README.md", *sorted((ROOT / "black_adders").glob("*.py")), APP_ICON, HEADER_ICON,
+               *sorted((ROOT / "licenses").glob("*.txt"))]
+    return [(path.relative_to(ROOT).as_posix(), path.read_bytes(), 0o644) for path in sources]
+
+
+def device_rule():
+    return (PACKAGING / RULE).read_bytes().replace(b"\r\n", b"\n")
+
+
 def main():
     output = ROOT / "dist"
     output.mkdir(exist_ok=True)
-    sources = [ROOT / "launch.pyw", ROOT / "README.md", *sorted((ROOT / "black_adders").glob("*.py"))]
-    app_files = [(path.relative_to(ROOT).as_posix(), path.read_bytes(), 0o644) for path in sources]
-    rule = (PACKAGING / RULE).read_bytes().replace(b"\r\n", b"\n")
+    app_files = application_files()
+    rule = device_rule()
     data = [(f"./usr/share/{APP}/{name}", contents, mode) for name, contents, mode in app_files]
     data.extend([
         (f"./usr/bin/{APP}", LAUNCHER, 0o755),
         (f"./usr/share/applications/{APP}.desktop", DESKTOP.encode(), 0o644),
+        (f"./usr/share/icons/hicolor/96x96/apps/{APP}.png", APP_ICON.read_bytes(), 0o644),
         (f"./lib/udev/rules.d/{RULE}", rule, 0o644),
         (f"./usr/lib/modules-load.d/{APP}.conf", b"uinput\n", 0o644),
     ])

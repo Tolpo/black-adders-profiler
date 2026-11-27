@@ -10,12 +10,27 @@ source_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 data_dir=${XDG_DATA_HOME:-"$HOME/.local/share"}
 app_dir=$data_dir/black-adders-profiler/app
 desktop=$data_dir/applications/black-adders-profiler.desktop
+icons=$data_dir/icons/hicolor/96x96/apps
 if [ "${1:-}" = '--uninstall' ]; then
-    rm -f -- "$desktop" "$app_dir/launch.pyw"
+    if [ -f "$app_dir/black_adders/autostart.py" ]; then
+        python3 -B - "$app_dir" <<'PY'
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from black_adders.autostart import set_enabled
+
+try:
+    set_enabled(False)
+except OSError as error:
+    print(f'Záznam automatického spuštění se nepodařilo odebrat. {error}', file=sys.stderr)
+PY
+    fi
+    rm -f -- "$desktop" "$app_dir/launch.pyw" "$icons/black-adders-profiler.png"
+    rm -f -- "$app_dir/black_adders/assets/black-adders-profiler.png" "$app_dir/black_adders/assets/header.png"
     for file in "$app_dir"/black_adders/*.py "$app_dir"/black_adders/__pycache__/*.pyc; do
         rm -f -- "$file"
     done
-    rmdir -- "$app_dir/black_adders/__pycache__" "$app_dir/black_adders" "$app_dir" 2>/dev/null || true
+    rmdir -- "$app_dir/black_adders/__pycache__" "$app_dir/black_adders/assets" "$app_dir/black_adders" "$app_dir" 2>/dev/null || true
     exit 0
 fi
 
@@ -24,9 +39,11 @@ if ! python3 -c 'import sys, tkinter; assert sys.version_info >= (3, 10)' 2>/dev
     exit 1
 fi
 
-mkdir -p -- "$app_dir/black_adders" "$data_dir/applications"
+mkdir -p -- "$app_dir/black_adders/assets" "$data_dir/applications" "$icons"
 cp -- "$source_dir/launch.pyw" "$app_dir/launch.pyw"
 cp -- "$source_dir"/black_adders/*.py "$app_dir/black_adders/"
+cp -- "$source_dir/black_adders/assets/black-adders-profiler.png" "$source_dir/black_adders/assets/header.png" "$app_dir/black_adders/assets/"
+cp -- "$app_dir/black_adders/assets/black-adders-profiler.png" "$icons/"
 python3 - "$desktop" "$app_dir/launch.pyw" <<'PY'
 import pathlib
 import sys
@@ -41,7 +58,7 @@ Type=Application
 Name=Black Adders Profiler
 Comment=Editor profilů pro X52 Pro
 Exec=python3 "{argument}"
-Icon=input-gaming
+Icon=black-adders-profiler
 Terminal=false
 Categories=Game;Utility;
 ''', encoding='utf-8')

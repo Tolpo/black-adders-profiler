@@ -1,4 +1,4 @@
-"""Read the X52 Pro through evdev and emit keys through uinput."""
+"""Read the X52 Pro through evdev and emit keys and scrolling through uinput."""
 
 import errno
 import fcntl
@@ -16,9 +16,12 @@ BUS_USB = 0x03
 BUS_VIRTUAL = 0x06
 EV_SYN = 0x00
 EV_KEY = 0x01
+EV_REL = 0x02
 EV_ABS = 0x03
 SYN_REPORT = 0x00
 SYN_DROPPED = 0x03
+REL_X, REL_Y, REL_WHEEL = 0, 1, 8
+BTN_LEFT = 0x110
 BTN_JOYSTICK = 0x120
 BTN_TRIGGER_HAPPY = 0x2C0
 KEY_BITMAP_SIZE = 96
@@ -33,6 +36,11 @@ IOC_WRITE = 1
 IOC_READ = 2
 
 STANDARD_AXES = {0x00: 'X', 0x01: 'Y', 0x02: 'Z', 0x03: 'Rx', 0x04: 'Ry', 0x05: 'Rz'}
+ABS_THROTTLE = 0x06
+ABS_RUDDER = 0x07
+ABS_TILT_X = 0x1A
+ABS_TILT_Y = 0x1B
+ABS_MISC = 0x28
 HAT_NAMES = {
     (0, 0): 'neutral', (0, -1): 'up', (1, -1): 'up-right',
     (1, 0): 'right', (1, 1): 'down-right', (0, 1): 'down',
@@ -78,14 +86,19 @@ class LinuxJoystick:
         self._fd = fd
         self._buttons = buttons
         self._axis_names = {code: name for code, name in STANDARD_AXES.items() if _bit(axes, code)}
-        # The generic HID driver maps the flight slider to ABS_THROTTLE (0x06).
-        # The optional libx52 driver uses ABS_MISC (0x28) for the same control.
-        if _bit(axes, 0x06):
-            self._axis_names[0x06] = 'Slider1'
-        elif _bit(axes, 0x28):
-            self._axis_names[0x28] = 'Slider1'
-        if _bit(axes, 0x07):
-            self._axis_names[0x07] = 'Slider2'
+        # hid-generic exposes the microstick at ABS_MISC and ABS_MISC + 1.
+        # The optional libx52 driver instead uses the tilt codes and puts the
+        # precision slider at ABS_MISC.
+        libx52 = _bit(axes, ABS_TILT_X) or _bit(axes, ABS_TILT_Y)
+        slider = ABS_MISC if libx52 else ABS_THROTTLE
+        if _bit(axes, slider):
+            self._axis_names[slider] = 'Slider1'
+        if _bit(axes, ABS_RUDDER):
+            self._axis_names[ABS_RUDDER] = 'Slider2'
+        micro_axes = (ABS_TILT_X, ABS_TILT_Y) if libx52 else (ABS_MISC, ABS_MISC + 1)
+        for code, name in zip(micro_axes, ('MicroX', 'MicroY')):
+            if _bit(axes, code):
+                self._axis_names[code] = name
         self._hats = tuple((code, code + 1) for code in range(0x10, 0x18, 2)
                            if _bit(axes, code) and _bit(axes, code + 1))
         self._tracked_axes = (*self._axis_names, *(code for hat in self._hats for code in hat))
@@ -181,7 +194,12 @@ class LinuxJoystick:
         for code, name in self._axis_names.items():
             minimum, maximum = self._axis_limits[code]
             if maximum > minimum:
-                position = 2 * (self._axis_values[code] - minimum) / (maximum - minimum) - 1
+                offset = self._axis_values[code] - minimum
+                if name in ('MicroX', 'MicroY') and maximum - minimum == 15:
+                    # The hardware has two middle counts in its four-bit range.
+                    position = (offset - (7 if offset < 8 else 8)) / 7
+                else:
+                    position = 2 * offset / (maximum - minimum) - 1
                 axes[name] = max(-1.0, min(1.0, position))
         hats = tuple(HAT_NAMES[_sign(self._axis_values[x]), _sign(self._axis_values[y])]
                      for x, y in self._hats)
@@ -195,6 +213,7 @@ class LinuxJoystick:
 
 class LinuxKeyboard:
     def __init__(self):
+        self._pointer = None
         try:
             self._fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
         except PermissionError as exc:
@@ -223,15 +242,52 @@ class LinuxKeyboard:
             raise
 
     def send(self, key, pressed):
+        self._write_key(key, int(pressed))
+
+    def repeat(self, key):
+        self._write_key(key, 2)
+
+    def scroll(self, detents):
+        if self._pointer is None:
+            fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
+            try:
+                # Identify this as a relative pointer so desktop input drivers accept its wheel.
+                fcntl.ioctl(fd, _ioctl_number(IOC_WRITE, 'U', 100, 4), EV_REL)
+                for code in (REL_X, REL_Y, REL_WHEEL):
+                    fcntl.ioctl(fd, _ioctl_number(IOC_WRITE, 'U', 102, 4), code)
+                fcntl.ioctl(fd, _ioctl_number(IOC_WRITE, 'U', 100, 4), EV_KEY)
+                fcntl.ioctl(fd, _ioctl_number(IOC_WRITE, 'U', 101, 4), BTN_LEFT)
+                setup = UINPUT_SETUP.pack(BUS_VIRTUAL, 0, 0, 2, b'Black Adders Profiler Pointer', 0)
+                fcntl.ioctl(fd, _ioctl_number(IOC_WRITE, 'U', 3, UINPUT_SETUP.size), setup)
+                fcntl.ioctl(fd, _ioctl_number(0, 'U', 1))
+                time.sleep(0.25)
+            except BaseException:
+                os.close(fd)
+                raise
+            self._pointer = fd
+        packet = EVENT.pack(0, 0, EV_REL, REL_WHEEL, detents) + EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0)
+        if os.write(self._pointer, packet) != len(packet):
+            raise OSError(errno.EIO, 'Zápis rolování do virtuální myši selhal.')
+
+    def _write_key(self, key, value):
         code = KEYS[key][1]
-        packet = EVENT.pack(0, 0, EV_KEY, code, int(pressed)) + EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0)
+        packet = EVENT.pack(0, 0, EV_KEY, code, value) + EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0)
         if os.write(self._fd, packet) != len(packet):
             raise OSError(errno.EIO, 'Zápis klávesy do virtuální klávesnice selhal.')
 
     def close(self):
-        if self._fd is not None:
-            fd, self._fd = self._fd, None
-            try:
-                fcntl.ioctl(fd, _ioctl_number(0, 'U', 2))
-            finally:
-                os.close(fd)
+        keyboard, pointer = self._fd, self._pointer
+        self._fd = self._pointer = None
+        try:
+            if keyboard is not None:
+                self._destroy(keyboard)
+        finally:
+            if pointer is not None:
+                self._destroy(pointer)
+
+    @staticmethod
+    def _destroy(fd):
+        try:
+            fcntl.ioctl(fd, _ioctl_number(0, 'U', 2))
+        finally:
+            os.close(fd)

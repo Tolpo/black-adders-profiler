@@ -9,6 +9,9 @@ from uuid import UUID
 from .keys import KEYS
 
 
+_AXIS_NAMES = ("X", "Y", "Z", "Rx", "Ry", "Rz", "Slider1", "Slider2", "MicroX", "MicroY")
+
+
 class _Guid(c.Structure):
     _fields_ = [("data1", w.DWORD), ("data2", w.WORD), ("data3", w.WORD), ("data4", w.BYTE * 8)]
 
@@ -50,8 +53,12 @@ class _Range(c.Structure):
     _fields_ = [("header", _PropertyHeader), ("minimum", w.LONG), ("maximum", w.LONG)]
 
 
+class _GuidAndPath(c.Structure):
+    _fields_ = [("header", _PropertyHeader), ("guid", _Guid), ("path", w.WCHAR * w.MAX_PATH)]
+
+
 class _JoystickState(c.Structure):
-    _fields_ = [("axes", w.LONG * 8), ("hats", w.DWORD * 4), ("buttons", w.BYTE * 128)]
+    _fields_ = [("axes", w.LONG * len(_AXIS_NAMES)), ("hats", w.DWORD * 4), ("buttons", w.BYTE * 128)]
 
 
 _DI_VERSION = 0x0800
@@ -64,14 +71,20 @@ _DI_POV = 0x10
 _DI_AXIS_ASPECT = 0x0F00
 _DI_POSITION = 0x0100
 _DI_RANGE_PROPERTY = 4
+_DI_GUID_AND_PATH_PROPERTY = 12
+_DI_BY_DEVICE = 0
 _DI_BY_OFFSET = 1
 _X52_PRO_PRODUCT_GUIDS = {0x076206A3}
+_X52_START_CONTROL_PANEL_MODE = 0x22282C
+_X52_STOP_CONTROL_PANEL_MODE = 0x222830
 
-_AXIS_NAMES = ("X", "Y", "Z", "Rx", "Ry", "Rz", "Slider1", "Slider2")
 _AXIS_GUIDS = {
     0xA36D02E0: 0, 0xA36D02E1: 1, 0xA36D02E2: 2,
     0xA36D02F4: 3, 0xA36D02F5: 4, 0xA36D02E3: 5, 0xA36D02E4: 6,
 }
+# The throttle microstick uses Game Controls HID usages. Some DirectInput
+# implementations give those objects the same type GUIDs as other axes.
+_MICRO_AXIS_USAGES = {(0x05, 0x24): 8, (0x05, 0x26): 9}
 _HAT_DIRECTIONS = ("up", "up-right", "right", "down-right", "down", "down-left", "left", "up-left")
 
 
@@ -98,6 +111,35 @@ def _release(pointer):
     _method(pointer, 2, result=w.ULONG)()  # IUnknown::Release
 
 
+class _UnfilteredButtons:
+    """Request the Logitech driver input used by the controller properties panel."""
+
+    def __init__(self, path):
+        kernel = c.WinDLL("kernel32", use_last_error=True)
+        create = _api(kernel, "CreateFileW", w.HANDLE, w.LPCWSTR, w.DWORD, w.DWORD,
+                      c.c_void_p, w.DWORD, w.DWORD, w.HANDLE)
+        self._ioctl = _api(kernel, "DeviceIoControl", w.BOOL, w.HANDLE, w.DWORD, c.c_void_p,
+                           w.DWORD, c.c_void_p, w.DWORD, c.POINTER(w.DWORD), c.c_void_p)
+        self._close = _api(kernel, "CloseHandle", w.BOOL, w.HANDLE)
+        self._handle = create(path, 0xC0000000, 3, None, 3, 0, None)  # shared read/write, OPEN_EXISTING
+        if self._handle == c.c_void_p(-1).value:
+            raise c.WinError(c.get_last_error())
+        if not self._request(_X52_START_CONTROL_PANEL_MODE):
+            error = c.WinError(c.get_last_error())
+            self._close(self._handle)
+            raise error
+
+    def _request(self, command):
+        size = w.DWORD()
+        return self._ioctl(self._handle, command, None, 0, None, 0, c.byref(size), None)
+
+    def close(self):
+        try:
+            self._request(_X52_STOP_CONTROL_PANEL_MODE)
+        finally:
+            self._close(self._handle)
+
+
 def _device_format(device):
     objects = []
     callback_type = c.WINFUNCTYPE(w.BOOL, c.POINTER(_ObjectInstance), c.c_void_p)
@@ -121,7 +163,9 @@ def _device_format(device):
         kind = obj_type & 0xFF
         type_match = obj_type & 0xFFFFFF
         if kind == _DI_ABSOLUTE_AXIS and flags & _DI_AXIS_ASPECT in (0, _DI_POSITION):
-            index = _AXIS_GUIDS.get(guid)
+            index = _MICRO_AXIS_USAGES.get((usage_page, usage))
+            if index is None:
+                index = _AXIS_GUIDS.get(guid)
             if index is None and usage_page == 1 and 0x30 <= usage <= 0x37:
                 index = usage - 0x30
             # DirectInput uses one GUID for both slider positions.
@@ -231,6 +275,7 @@ class WindowsJoystick:
         self._device = device
         self._interface = interface
         self._window = None
+        self._unfiltered_buttons = None
         self._state = _JoystickState()
         self._state_size = c.sizeof(_JoystickState)
         self._poll = _method(device, 25)
@@ -239,6 +284,11 @@ class WindowsJoystick:
 
     def _initialize(self, module):
         self._data_format, self._ranges, self._hats, self._buttons = _device_format(self._device)
+        read_property = _method(self._device, 5, c.c_void_p, c.POINTER(_PropertyHeader))
+        hid = _GuidAndPath(_PropertyHeader(c.sizeof(_GuidAndPath), c.sizeof(_PropertyHeader), 0, _DI_BY_DEVICE))
+        self.hid_path = None
+        if read_property(_DI_GUID_AND_PATH_PROPERTY, c.byref(hid.header)) >= 0:
+            self.hid_path = hid.path or None
 
         # DirectInput requires a top-level window that belongs to this process.
         user32 = c.WinDLL("user32", use_last_error=True)
@@ -257,6 +307,12 @@ class WindowsJoystick:
         set_cooperative = _method(self._device, 13, w.HWND, w.DWORD)
         _check(set_cooperative(self._window, _DI_NONEXCLUSIVE_BACKGROUND), "Nelze číst X52 Pro na pozadí")
         _check(self._acquire(), "Přístup k X52 Pro selhal")
+        if self.hid_path and not self.read()[0].intersection((28, 29, 30)):
+            try:
+                self._unfiltered_buttons = _UnfilteredButtons(self.hid_path)
+            except OSError:
+                # Generic HID and some driver versions already expose their own button reports.
+                pass
 
     def read(self) -> tuple[frozenset[int], dict[str, float], tuple[str, ...]]:
         if not self._device:
@@ -283,6 +339,9 @@ class WindowsJoystick:
         return buttons, axes, hats
 
     def close(self) -> None:
+        if self._unfiltered_buttons is not None:
+            buttons, self._unfiltered_buttons = self._unfiltered_buttons, None
+            buttons.close()
         if self._device:
             _method(self._device, 8)()  # IDirectInputDevice8W::Unacquire
             _release(self._device)
@@ -334,6 +393,10 @@ class WindowsKeyboard:
     def send(self, key: str, pressed: bool) -> None:
         scan_code, _ = KEYS[key]
         flags = 0x0008  # KEYEVENTF_SCANCODE
+        virtual_key = 0
+        if key == "Pause":
+            # Pause is an E1 sequence, whereas KEYEVENTF_EXTENDEDKEY only sends E0.
+            virtual_key, scan_code, flags = 0x13, 0, 0  # VK_PAUSE
         if scan_code & 0xFF00 == 0xE000:
             flags |= 0x0001  # KEYEVENTF_EXTENDEDKEY
         if not pressed:
@@ -341,17 +404,25 @@ class WindowsKeyboard:
 
         event = _Input()
         event.type = 1  # INPUT_KEYBOARD
-        event.payload.keyboard = _KeyboardInput(0, scan_code & 0xFF, flags, 0, 0)
+        event.payload.keyboard = _KeyboardInput(virtual_key, scan_code & 0xFF, flags, 0, 0)
+        self._emit(event)
+        if pressed:
+            self._held[key] = None
+        else:
+            self._held.pop(key, None)
+
+    def scroll(self, detents: int) -> None:
+        event = _Input()  # INPUT_MOUSE
+        event.payload.mouse = _MouseInput(0, 0, detents * 120, 0x0800, 0, 0)  # MOUSEEVENTF_WHEEL
+        self._emit(event)
+
+    def _emit(self, event):
         c.set_last_error(0)
         if self._send_input(1, c.byref(event), c.sizeof(event)) != 1:
             error = c.get_last_error()
             if error:
                 raise c.WinError(error)
-            raise OSError("Windows odmítl odeslat klávesu do aktivní aplikace.")
-        if pressed:
-            self._held[key] = None
-        else:
-            self._held.pop(key, None)
+            raise OSError("Windows odmítl odeslat vstup do aktivní aplikace.")
 
     def close(self) -> None:
         error = None
