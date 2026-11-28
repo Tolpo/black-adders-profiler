@@ -11,7 +11,7 @@ def _appindicator():
         import gi
 
         gi.require_version("Gtk", "3.0")
-        from gi.repository import Gio, GLib, Gtk
+        from gi.repository import GLib, GObject, Gtk
 
         try:
             gi.require_version("AyatanaAppIndicator3", "0.1")
@@ -23,22 +23,9 @@ def _appindicator():
         raise OSError(tr("Oznamovací oblast na Linuxu vyžaduje GTK 3 a AppIndicator.",
                          "The Linux notification area requires GTK 3 and AppIndicator.")) from error
 
-    try:
-        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
-        result = bus.call_sync("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
-                               "org.freedesktop.DBus.Properties", "Get",
-                               GLib.Variant("(ss)", ("org.kde.StatusNotifierWatcher", "IsStatusNotifierHostRegistered")),
-                               None, Gio.DBusCallFlags.NO_AUTO_START, 750, None)
-        host = result.get_child_value(0).get_variant().get_boolean()
-    except GLib.Error as error:
-        raise OSError(tr("Nepodařilo se připojit k oznamovací oblasti desktopu.",
-                         "Could not connect to the desktop notification area.")) from error
-    if not host:
-        raise OSError(tr("Desktop nemá dostupnou oznamovací oblast StatusNotifier.",
-                         "The desktop has no StatusNotifier notification area."))
     if not Gtk.init_check([])[0]:
         raise OSError(tr("GTK se nepodařilo připojit k desktopu.", "GTK could not connect to the desktop."))
-    return Gtk, GLib, Indicator
+    return Gtk, GLib, GObject, Indicator
 
 
 class LinuxTray:
@@ -46,17 +33,20 @@ class LinuxTray:
 
     def __init__(self, root, menu, choose, show, quit):
         self.root, self.menu, self.choose, self.show, self.quit = root, menu, choose, show, quit
-        self._gtk, glib, self._api = _appindicator()
+        self._gtk, glib, gobject, self._api = _appindicator()
         self._context = glib.MainContext.default()
         self._entries = None
         self._widget = None
         self._event = None
         theme = self._gtk.IconTheme.get_default()
-        icon = APP_ICON.stem if theme is not None and theme.has_icon(APP_ICON.stem) else "applications-games"
+        icon = APP_ICON.stem if theme is not None and theme.has_icon(APP_ICON.stem) else str(APP_ICON)
         self._indicator = self._api.Indicator.new("black-adders-profiler", icon,
                                                    self._api.IndicatorCategory.APPLICATION_STATUS)
         self._connected = False
-        self._indicator.connect("connection-changed", self._connection_changed)
+        # AppIndicator watches the session bus and can register after Plasma starts its panel.
+        self._signals = [self._indicator.connect("connection-changed", self._connection_changed)]
+        if gobject.signal_lookup("activate", self._indicator.__gtype__):
+            self._signals.append(self._indicator.connect("activate", self._activate))
         self._refresh_menu()
         self._indicator.set_status(self._api.IndicatorStatus.ACTIVE)
         self._event = root.after(35, self._pump)
@@ -65,6 +55,9 @@ class LinuxTray:
         if self._connected and not connected:
             self.root.after_idle(self.show)
         self._connected = connected
+
+    def _activate(self, _indicator, _x, _y):
+        self.root.after_idle(self.show)
 
     @property
     def available(self):
@@ -120,7 +113,10 @@ class LinuxTray:
 
     def update_tooltip(self, text):
         if self._indicator is not None:
-            self._indicator.set_title(str(text))
+            title = str(text)
+            self._indicator.set_title(title)
+            if hasattr(self._indicator, "set_tooltip_title"):
+                self._indicator.set_tooltip_title(title)
             self._refresh_menu()
 
     def close(self):
@@ -129,6 +125,8 @@ class LinuxTray:
             self._event = None
         if self._indicator is not None:
             self._connected = False
+            for signal in self._signals:
+                self._indicator.disconnect(signal)
             self._indicator.set_status(self._api.IndicatorStatus.PASSIVE)
             self._indicator = None
         if self._widget is not None:

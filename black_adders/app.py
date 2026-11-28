@@ -7,19 +7,19 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Thread
 from tkinter import filedialog, font, messagebox, ttk
-from uuid import uuid4
 
 from . import APP_NAME, VERSION
 from .branding import APP_ICON, HEADER_ICON, WINDOWS_ICON
-from .controls import (AXES, AXIS_LABELS, BUTTON_LABELS, CONTROLS, DIRECTION_LABELS, NATIVE_AXIS,
-                       VIRTUAL_AXES, localize_controls, virtual_axis_values)
+from .controls import (AXES, AXIS_LABELS, BMS_VIRTUAL_ROUTES, BUTTON_LABELS, CONTROLS, DIRECTION_LABELS,
+                       LINUX_VIRTUAL_DEVICE_NAME, NATIVE_AXIS, VIRTUAL_AXES, localize_controls, virtual_axis_values)
 from .engine import Engine
 from .i18n import LANGUAGE_CHOICES, read_language, set_language, tr, write_language
 from .key_capture import capture_keys
 from .keys import KEYS
 from .macro_editor import open_macro_editor
-from .profile import Binding, LAYERS, MODES, Profile, legacy_library_path, library_path, load_profile, save_profile
-from .startup_profile import StartupProfileState, migrate_library
+from .profile import (Binding, LAYERS, MODES, Profile, legacy_library_path, library_path, load_profile,
+                      profile_filename, save_named_profile, save_profile)
+from .startup_profile import StartupProfileState, is_profile_file, migrate_library
 
 BG = "#0b131d"
 PANEL = "#111e2b"
@@ -75,12 +75,16 @@ def panel(parent, **kwargs):
 
 class Profiler:
     def __init__(self, root, joystick_type, keyboard_type, virtual_axes_type=None, *,
-                 native_backend=None, display_open=None, tray_type=None, at_login=False):
+                 native_backend=None, display_open=None, tray_type=None, at_login=False,
+                 keep_virtual_axes=False):
         self.root = root
         self.joystick_type = joystick_type
         self.keyboard_type = keyboard_type
         self.virtual_axes_type = virtual_axes_type
         self.virtual_axes = None
+        self.virtual_buttons_active = False
+        self.keep_virtual_axes = keep_virtual_axes
+        self.idle_virtual_axes = None
         self.native_backend = native_backend
         self.native_active = False
         self.display_open = display_open
@@ -91,10 +95,12 @@ class Profiler:
         self.system_busy = False
         self.update_busy = False
         self.latest_axes = {}
+        self.latest_virtual_axes = {}
         self.joystick = None
         self.engine = Engine()
         self.profile = Profile()
         self.path = None
+        self.saved_profile_name = None
         self.dirty = False
         self.library = []
         self.layer = "1"
@@ -143,6 +149,12 @@ class Profiler:
                            "The profile library is temporarily in its original folder. Migration to Documents failed.")
                         + f" {migration_error}", warning=True)
         self.refresh_profile()
+        if self.keep_virtual_axes and self.virtual_axes_type is not None:
+            try:
+                self.idle_virtual_axes = self.virtual_axes_type()
+            except OSError:
+                # Activation retries after uinput becomes accessible.
+                pass
         if tray_type is not None:
             try:
                 self.tray = tray_type(root, self.tray_menu, self.choose_tray_profile, self.show_window, self.close)
@@ -312,7 +324,17 @@ class Profiler:
     def show_window(self):
         self.root.deiconify()
         self.root.lift()
-        self.root.focus_force()
+        if grab := self._current_grab():
+            toplevel = self.root.tk.call("winfo", "toplevel", grab)
+            self.root.tk.call("raise", toplevel)
+            focus = self.root.tk.call("focus", "-lastfor", toplevel)
+            self.root.tk.call("focus", "-force", focus)
+        else:
+            self.root.focus_force()
+
+    def _current_grab(self):
+        # Tk owns the combobox popdown without creating a corresponding Python widget.
+        return self.root.tk.call("grab", "current", self.root)
 
     def hide_or_close(self):
         if self.tray is None or not self.tray.available:
@@ -324,7 +346,9 @@ class Profiler:
         self.library = []
         if self.directory.is_dir():
             try:
-                for path in self.directory.glob("*.bap.json"):
+                for path in self.directory.iterdir():
+                    if not is_profile_file(path):
+                        continue
                     try:
                         profile = load_profile(path)
                     except (OSError, ValueError, RecursionError):
@@ -368,6 +392,7 @@ class Profiler:
         self.restore_pending = False
         self.profile = profile
         self.path = path
+        self.saved_profile_name = profile.name if path is not None else None
         self.dirty = dirty
         self.revealed_control = None
         self.layer = self.manual_mode = profile.mode_for("1")
@@ -486,19 +511,34 @@ class Profiler:
         return "break"
 
     def save(self):
-        path = self.path or self.directory / f"{uuid4().hex}.bap.json"
+        previous = self.path
+        was_last = previous is not None and self.startup_profile.last_profile() == previous
         try:
-            self.directory.mkdir(parents=True, exist_ok=True)
-            save_profile(self.profile, path)
-        except OSError as error:
+            path = save_named_profile(self.profile, self.directory, previous, self.saved_profile_name)
+        except (OSError, ValueError) as error:
             messagebox.showerror(tr("Uložení profilu", "Save profile"), str(error), parent=self.root)
             return False
+
+        warning = None
+        try:
+            if self.output_active() or was_last:
+                if not self.startup_profile.remember(path):
+                    raise OSError(tr("Poslední používaný profil se nepodařilo zapamatovat.",
+                                     "Could not remember the last used profile."))
+            if previous is not None and previous != path:
+                previous.unlink(missing_ok=True)
+        except OSError as error:
+            warning = error
+
         self.path, self.dirty = path, False
+        self.saved_profile_name = self.profile.name
         self.refresh_profile()
         self.refresh_library()
-        self.report(tr(f"Profil {self.profile.name} byl uložený do knihovny.", f"Saved {self.profile.name} to the library."))
-        if self.output_active():
-            self.remember_active_profile()
+        if warning is None:
+            self.report(tr("Uloženo jako {filename}.", "Saved as {filename}.").format(filename=path.name))
+        else:
+            self.report(tr("Nový soubor byl uložen. {error}", "The new file was saved. {error}").format(error=warning),
+                        warning=True)
         return True
 
     def import_file(self):
@@ -545,13 +585,13 @@ class Profiler:
 
     def export_file(self):
         file = filedialog.asksaveasfilename(parent=self.root, title=tr("Exportovat profil", "Export profile"),
-                                            defaultextension=".bap.json",
-                                            filetypes=[(tr("Profil Black Adders", "Black Adders profile"), "*.bap.json")])
+                                            initialfile=profile_filename(self.profile.name), defaultextension=".json",
+                                            filetypes=[(tr("Profil Black Adders", "Black Adders profile"), "*.json")])
         if not file:
             return
         try:
             save_profile(self.profile, file)
-        except OSError as error:
+        except (OSError, ValueError) as error:
             messagebox.showerror(tr("Export profilu", "Export profile"), str(error), parent=self.root)
             return
         self.report(tr(f"Profil byl exportovaný do {Path(file).name}.", f"Exported the profile to {Path(file).name}."))
@@ -560,19 +600,34 @@ class Profiler:
         if self.capture:
             self.start_capture()
         window = tk.Toplevel(self.root)
+        window.withdraw()
         window.title(title)
         window.configure(bg=PANEL)
         window.transient(self.root)
         window.minsize(width, 1)
         window.resizable(True, False)
-        window.grab_set()
         body = ttk.Frame(window, padding=17)
         body.pack(fill="both", expand=True)
-        window.update_idletasks()
-        x = self.root.winfo_rootx() + (self.root.winfo_width() - width) // 2
-        y = self.root.winfo_rooty() + 105
-        window.geometry(f"+{x}+{y}")
         window.bind("<Escape>", lambda _event: window.destroy())
+
+        def show():
+            # Establish the requested size after controls are packed, before KWin maps the dialog.
+            window.update_idletasks()
+            dialog_width = max(width, window.winfo_reqwidth())
+            dialog_height = window.winfo_reqheight()
+            x = self.root.winfo_rootx() + (self.root.winfo_width() - dialog_width) // 2
+            y = self.root.winfo_rooty() + (self.root.winfo_height() - dialog_height) // 2
+            window.geometry(f"+{max(0, x)}+{max(0, y)}")
+            window.deiconify()
+            window.grab_set()
+
+        pending_show = window.after_idle(show)
+
+        def cancel_show(event):
+            if event.widget is window:
+                window.after_cancel(pending_show)
+
+        window.bind("<Destroy>", cancel_show, add="+")
         return window, body
 
     def settings(self):
@@ -705,13 +760,14 @@ class Profiler:
         entry.focus_set()
 
     def axis_settings(self, selected=None):
+        profile = self.profile
         layer = self.layer
-        window, body = self.open_dialog(tr("Výstup os", "Axis output"), 495)
+        window, body = self.open_dialog(tr("Výstup os", "Axis output"), 565)
         label(body, tr("Výstup os", "Axis output"), size=15, bold=True).pack(fill="x")
-        label(body, self.profile.layer_name(layer), color=MUTED).pack(fill="x", pady=(2, 12))
+        label(body, profile.layer_name(layer), color=MUTED).pack(fill="x", pady=(2, 8))
         mapping = ttk.Frame(body)
         mapping.pack(fill="x")
-        mapping.columnconfigure(1, weight=1)
+        mapping.columnconfigure(2, weight=1)
         screen_to_target = {
             tr("Původní vstup / klávesy", "Original input / keys"): "",
             tr("Nativní osa X52 Pro", "Native X52 Pro axis"): NATIVE_AXIS,
@@ -721,24 +777,82 @@ class Profiler:
         screen_to_target.update({tr(f"Virtuální osa {axis}", f"Virtual axis {axis}"): axis for axis in VIRTUAL_AXES})
         target_to_screen = {target: choice for choice, target in screen_to_target.items()}
         combos = {}
-        label(mapping, "Vstup X52 Pro", color=MUTED, bold=True).grid(row=0, column=0, sticky="w")
-        label(mapping, tr("Výstup", "Output"), color=MUTED, bold=True).grid(row=0, column=1, sticky="w")
+        positions, outputs = {}, {}
+        for column, title in enumerate((tr("Vstup X52 Pro", "X52 Pro input"), tr("Poloha", "Position"),
+                                        tr("Výstup", "Output"), tr("Odesláno", "Sent"))):
+            label(mapping, title, color=MUTED, bold=True).grid(row=0, column=column, sticky="w", padx=(0, 8))
         for index, axis in enumerate(AXES, 1):
             label(mapping, AXIS_LABELS[axis], bold=axis in ("MicroX", "MicroY")).grid(
-                row=index, column=0, sticky="w", padx=(0, 20))
-            control = ttk.Combobox(mapping, state="readonly", values=list(screen_to_target), width=32)
-            saved = self.profile.axis_routes[layer].get(axis, None if layer.endswith("+") else "")
+                row=index, column=0, sticky="w", padx=(0, 12))
+            positions[axis] = label(mapping, color=MUTED, width=6)
+            positions[axis].grid(row=index, column=1, sticky="w", padx=(0, 8))
+            control = ttk.Combobox(mapping, state="readonly", values=list(screen_to_target), width=30)
+            saved = profile.axis_routes[layer].get(axis, None if layer.endswith("+") else "")
             control.set(target_to_screen[saved])
-            control.grid(row=index, column=1, sticky="ew", pady=2)
+            control.grid(row=index, column=2, sticky="ew", pady=2)
             combos[axis] = control
-        driver = (tr("vJoy se zařízením č. 1", "vJoy device 1") if sys.platform == "win32"
-                  else tr("virtuální joystick uinput", "the uinput virtual joystick"))
-        label(body, tr("Nativní osy vybírej ve hře na X52 Pro. Virtuální osy předává hře {driver}.",
-                       "Select native axes on the X52 Pro in the game. Virtual axes are available on {driver}.")
-              .format(driver=driver),
-              color=MUTED, wraplength=445, justify="left").pack(fill="x", pady=(10, 12))
+            outputs[axis] = label(mapping, color=ACCENT, width=6)
+            outputs[axis].grid(row=index, column=3, sticky="w", padx=(8, 0))
+
+        preview = label(body, color=MUTED, wraplength=515, justify="left")
+        preview.pack(fill="x", pady=(6, 2))
+        timer = None
+
+        def refresh_preview():
+            nonlocal timer
+            if self.profile is not profile:
+                window.destroy()
+                return
+            active_layer = self.engine.layer
+            routes = profile.virtual_routes_for(layer) if layer == active_layer else {}
+            if self.virtual_axes is None:
+                status = tr("Výstup uvidíš po aktivaci profilu s virtuálními osami.",
+                            "Activate the profile with virtual axes to see the output.")
+            elif active_layer != layer:
+                status = tr("Výstup právě řídí vrstva {layer}.", "{layer} is currently controlling the output.").format(
+                    layer=profile.layer_name(active_layer or self.manual_mode))
+            elif not routes:
+                status = tr("Aktivní vrstva zatím neposílá virtuální osy.",
+                            "The active layer has no virtual axis routes.")
+            else:
+                status = tr("Výstup virtuálního joysticku je aktivní.", "Virtual joystick output is active.")
+            preview.configure(text=status)
+            for axis in AXES:
+                position = self.latest_axes.get(axis)
+                sent = self.latest_virtual_axes.get(routes.get(axis))
+                positions[axis].configure(text=f"{position:+.2f}" if position is not None else "–")
+                outputs[axis].configure(text=f"{sent:+.2f}" if sent is not None else "–")
+            timer = window.after(80, refresh_preview)
+
+        def stop_preview(event):
+            if event.widget is window and timer is not None:
+                window.after_cancel(timer)
+
+        window.bind("<Destroy>", stop_preview, add="+")
+        refresh_preview()
+
+        def use_bms_preset():
+            for axis, control in combos.items():
+                control.set(target_to_screen[BMS_VIRTUAL_ROUTES.get(axis, "")])
+
+        preset = ttk.Frame(body)
+        preset.pack(fill="x", pady=(8, 4))
+        ttk.Button(preset, text=tr("Předvolba Falcon BMS", "Falcon BMS preset"), command=use_bms_preset).pack(side="left")
+        all_layers = tk.BooleanVar(window)
+        ttk.Checkbutton(preset, variable=all_layers, text=tr("Použít ve všech aktivních vrstvách",
+                                                             "Apply to all enabled layers")).pack(side="right")
+        device_name = "vJoy Device" if sys.platform == "win32" else LINUX_VIRTUAL_DEVICE_NAME
+        preset_hint = tr("Předvolba vede šest letových os a microstick do jednoho virtuálního joysticku. "
+                         "Ve hře vyber {device}. Fyzický posuvník může dál ovládat klávesy.",
+                         "The preset sends six flight axes and the microstick to one virtual joystick. "
+                         "Select {device} in the game. The physical slider remains available for key bindings.")
+        label(body, preset_hint.format(device=device_name),
+              color=MUTED, wraplength=515, justify="left").pack(fill="x", pady=(0, 9))
 
         def apply():
+            if self.profile is not profile:
+                window.destroy()
+                return
             if self.system_busy:
                 messagebox.showinfo(tr("Výstup os", "Axis output"),
                                     tr("Počkej na dokončení změny zařízení.", "Wait for the device change to finish."),
@@ -747,7 +861,8 @@ class Profiler:
             chosen = {axis: screen_to_target[control.get()] for axis, control in combos.items()}
             shifted = layer.endswith("+")
             routes = {axis: target for axis, target in chosen.items() if target or (shifted and target == "")}
-            updated = replace(self.profile, axis_routes=self.profile.axis_routes | {layer: routes})
+            use_all_layers = all_layers.get()
+            updated = profile.with_axis_routes(layer, routes, all_layers=use_all_layers)
             if candidate := updated.conflicting_axis_layer():
                 name = updated.layer_name(candidate)
                 messagebox.showerror(tr("Výstup os", "Axis output"),
@@ -755,15 +870,20 @@ class Profiler:
                                         "An output axis is assigned more than once in mode {name}.").format(name=name),
                                      parent=window)
                 return
-            current = self.profile.axis_routes[layer] if shifted else self.profile.routes_for(layer)
-            resume = current != routes and self.output_active()
-            if current != routes:
-                self.stop_output()
-                self.profile.axis_routes[layer] = routes
+            changed = (profile.axis_routes != updated.axis_routes if use_all_layers or shifted
+                       else profile.routes_for(layer) != routes)
+            resume = changed and self.output_active()
+            if changed:
+                if resume:
+                    self.stop_output()
+                self.profile = updated
                 self.edited()
             window.destroy()
             if resume:
                 self.activate_profile()
+            elif changed:
+                self.report(tr("Výstup os je nastavený. Pro odesílání virtuálních os profil aktivuj.",
+                               "Axis routing is set. Activate the profile to send virtual axes."))
 
         ttk.Button(body, text=tr("Potvrdit", "Apply"), style="Accent.TButton", command=apply).pack(side="right")
         ttk.Button(body, text=tr("Zrušit", "Cancel"), command=window.destroy).pack(side="right", padx=(0, 7))
@@ -1101,7 +1221,7 @@ class Profiler:
         return next((control for prefix in priority for control in controls if control.startswith(prefix)), None)
 
     def reveal_input(self, rising):
-        if not rising or not self.root.winfo_viewable() or self.root.grab_current() is not None:
+        if not rising or not self.root.winfo_viewable() or self._current_grab():
             return
         if self.automatic():
             rising = rising - {"b28", "b29", "b30"}
@@ -1187,18 +1307,34 @@ class Profiler:
             self.engine.keyboard = self.keyboard_type()
         except OSError as error:
             errors.append(tr(f"Klávesy · {error}", f"Keys · {error}"))
-        targets = {target for layer in self.profile.active_layers
-                   for target in self.profile.virtual_routes_for(layer).values()}
+        virtual_routes = [self.profile.virtual_routes_for(layer) for layer in self.profile.active_layers]
+        targets = {target for routes in virtual_routes for target in routes.values()}
+        if missing := {source for routes in virtual_routes for source in routes} - self.latest_axes.keys():
+            errors.append(tr("Nedostupné vstupy virtuálních os · ", "Unavailable inputs for virtual axes · ")
+                          + ", ".join(AXIS_LABELS[axis] for axis in sorted(missing)))
         native_axes = {source for layer in self.profile.active_layers
                        for source, target in self.profile.routes_for(layer).items() if target == NATIVE_AXIS}
         self.native_active = bool(native_axes & self.latest_axes.keys())
         if missing := native_axes - self.latest_axes.keys():
             errors.append(tr("Nedostupné nativní osy · ", "Unavailable native axes · ") + ", ".join(AXIS_LABELS[axis] for axis in sorted(missing)))
-        if targets and self.virtual_axes_type is not None:
+        button_count = max(self.profile.virtual_buttons, default=0)
+        self.virtual_buttons_active = False
+        if (targets or button_count) and self.virtual_axes_type is not None:
             try:
-                self.virtual_axes = self.virtual_axes_type(axis_names=targets)
+                if self.idle_virtual_axes is not None:
+                    self.virtual_axes, self.idle_virtual_axes = self.idle_virtual_axes, None
+                else:
+                    options = {"button_count": button_count} if button_count else {}
+                    self.virtual_axes = self.virtual_axes_type(
+                        axis_names=None if self.keep_virtual_axes else targets, **options)
+                self.virtual_buttons_active = bool(button_count)
             except OSError as error:
-                errors.append(tr(f"Virtuální osy · {error}", f"Virtual axes · {error}"))
+                errors.append(tr(f"Virtuální joystick · {error}", f"Virtual joystick · {error}"))
+                if button_count and targets and not self.keep_virtual_axes:
+                    try:
+                        self.virtual_axes = self.virtual_axes_type(axis_names=targets)
+                    except OSError as axis_error:
+                        errors.append(tr(f"Virtuální osy · {axis_error}", f"Virtual axes · {axis_error}"))
         if errors:
             self.report(" | ".join(errors), warning=True)
         if not self.output_active():
@@ -1280,10 +1416,42 @@ class Profiler:
                 pass
         self.display_status = tr("Displej se připojí při aktivaci profilu.", "The display connects when a profile is activated.")
 
-    def close_virtual_axes(self):
+    def close_virtual_axes(self, *, keep_device=False):
+        self.latest_virtual_axes = {}
+        had_buttons, self.virtual_buttons_active = self.virtual_buttons_active, False
         if self.virtual_axes is not None:
             output, self.virtual_axes = self.virtual_axes, None
-            output.close()
+            if keep_device and self.keep_virtual_axes:
+                try:
+                    if had_buttons:
+                        output.update_buttons(())
+                    output.update({})
+                except OSError:
+                    try:
+                        output.close()
+                    except OSError:
+                        pass
+                    raise
+                self.idle_virtual_axes = output
+            else:
+                output.close()
+
+    def virtual_output_failed(self, error, context):
+        try:
+            self.close_virtual_axes()
+        except OSError:
+            pass
+        if not self.output_active():
+            self.activate.configure(text=tr("Aktivovat", "Activate"))
+            self.clear_display()
+            self.refresh_tray()
+        self.report(f"{context} · {error}", warning=True)
+
+    def update_virtual_buttons(self, buttons):
+        try:
+            self.virtual_axes.update_buttons(buttons)
+        except OSError as error:
+            self.virtual_output_failed(error, tr("Virtuální tlačítka", "Virtual buttons"))
 
     def stop_output(self):
         self.native_active = False
@@ -1293,7 +1461,7 @@ class Profiler:
         except OSError as error:
             self.report(tr(f"Uvolnění kláves: {error}", f"Releasing keys · {error}"), warning=True)
         try:
-            self.close_virtual_axes()
+            self.close_virtual_axes(keep_device=not self.closing)
         except OSError as error:
             self.report(tr(f"Uvolnění virtuálních os: {error}", f"Releasing virtual axes · {error}"), warning=True)
         self.activate.configure(text=tr("Aktivovat", "Activate"))
@@ -1346,30 +1514,31 @@ class Profiler:
                 self.latest_axes = axes
                 previous = self.engine.active.copy()
                 previous_layer = self.engine.layer
-                send = (self.engine.keyboard is not None and now >= self.output_ready
-                        and self.root.focus_displayof() is None)
+                send = (now >= self.output_ready
+                        and not self.root.tk.call("focus", "-displayof", self.root))
                 try:
-                    self.engine.update(self.profile, buttons, axes, hats, self.manual_mode, self.automatic(), send)
+                    self.engine.update(self.profile, buttons, axes, hats, self.manual_mode, self.automatic(), send,
+                                       button_output=self.update_virtual_buttons if self.virtual_buttons_active else None)
                 except OSError as error:
-                    self.stop_output()
-                    self.report(tr(f"Výstup profilu: {error}", f"Profile output · {error}"), warning=True)
+                    if self.virtual_axes is None and not self.native_active:
+                        self.stop_output()
+                    else:
+                        try:
+                            self.engine.close()
+                        except OSError:
+                            pass
+                    self.report(tr(f"Výstup kláves: {error}", f"Keyboard output · {error}"), warning=True)
                 self.follow_layer(previous_layer)
-                if self.restore_pending and not self.system_busy and self.root.grab_current() is None:
+                if self.restore_pending and not self.system_busy and not self._current_grab():
                     self.activate_profile(background=True)
                 if self.virtual_axes is not None and now >= self.output_ready:
                     values = virtual_axis_values(self.profile.virtual_routes_for(self.engine.layer), axes)
                     try:
                         self.virtual_axes.update(values)
                     except OSError as error:
-                        try:
-                            self.close_virtual_axes()
-                        except OSError:
-                            pass
-                        if not self.output_active():
-                            self.activate.configure(text=tr("Aktivovat", "Activate"))
-                            self.clear_display()
-                            self.refresh_tray()
-                        self.report(tr(f"Virtuální osy · {error}", f"Virtual axes · {error}"), warning=True)
+                        self.virtual_output_failed(error, tr("Virtuální osy", "Virtual axes"))
+                    else:
+                        self.latest_virtual_axes = values
                 if self.output_active():
                     self.update_display(previous)
                 if previous != self.engine.active or now >= self.next_monitor_refresh:
@@ -1382,6 +1551,8 @@ class Profiler:
                     self.reveal_input(rising)
         deadline = self.engine.next_deadline
         delay = min(12, max(1, ceil((deadline - time.monotonic()) * 1000))) if deadline is not None else 12
+        if getattr(self.joystick, "has_pending_reports", False):
+            delay = min(delay, 4)
         self.root.after(delay, self.poll)
 
     def disconnect(self, error):
@@ -1414,6 +1585,12 @@ class Profiler:
     def shutdown(self):
         self.closing = True
         self.stop_output()
+        if self.idle_virtual_axes is not None:
+            output, self.idle_virtual_axes = self.idle_virtual_axes, None
+            try:
+                output.close()
+            except OSError:
+                pass
         if self.display is not None:
             try:
                 self.display.close()
@@ -1464,7 +1641,7 @@ def _startup_error(message):
 def _run_window(instance):
     global FONT
     at_login = "--autostart" in sys.argv[1:]
-    root = tk.Tk()
+    root = tk.Tk() if sys.platform == "win32" else tk.Tk(className="Blackaddersprofiler")
     if at_login:
         root.withdraw()
     if sys.platform != "win32":
@@ -1483,7 +1660,8 @@ def _run_window(instance):
         from .tray_linux import LinuxTray
         from .virtual_linux import LinuxVirtualAxes
         app = Profiler(root, LinuxJoystick, LinuxKeyboard, LinuxVirtualAxes,
-                       display_open=open_display, tray_type=LinuxTray, at_login=at_login)
+                       display_open=open_display, tray_type=LinuxTray, at_login=at_login,
+                       keep_virtual_axes=True)
     if at_login:
         def show_without_tray():
             if app.tray is None or not app.tray.available:
@@ -1501,9 +1679,6 @@ def _run_window(instance):
             return
         if requested:
             app.show_window()
-            if dialog := root.grab_current():
-                dialog.winfo_toplevel().lift()
-                dialog.focus_set()
         root.after(150, show_on_request)
 
     root.after(150, show_on_request)

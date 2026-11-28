@@ -1,4 +1,4 @@
 # Give the logged-in local desktop session access to the X52 Pro and uinput.
 SUBSYSTEM=="input", KERNEL=="event[0-9]*", ATTRS{idVendor}=="06a3", ATTRS{idProduct}=="0762", TAG+="uaccess"
 SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="06a3", ATTR{idProduct}=="0762", TAG+="uaccess"
-SUBSYSTEM=="misc", KERNEL=="uinput", TAG+="uaccess"
+SUBSYSTEM=="misc", KERNEL=="uinput", TAG+="uaccess", OPTIONS+="static_node=uinput"

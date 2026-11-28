@@ -26,9 +26,10 @@ class EngineTests(unittest.TestCase):
         self.keyboard = RecordingKeyboard()
         self.engine.keyboard = self.keyboard
 
-    def step(self, *buttons, axes=None, hats=(), allow_output=True, automatic=True, manual_mode="1", now=None):
+    def step(self, *buttons, axes=None, hats=(), allow_output=True, automatic=True, manual_mode="1", now=None,
+             button_output=None):
         self.engine.update(self.profile, frozenset(buttons), axes or {}, hats, manual_mode, automatic, allow_output,
-                           now=now)
+                           now=now, button_output=button_output)
 
     def test_held_controls_wait_for_repress_before_activation_and_after_focus(self):
         self.profile.bindings["1"]["b1"] = Binding(("Ctrl", "F"))
@@ -82,6 +83,41 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.keyboard.events, [
             ("A", True), ("A", False), ("B", True), ("B", False), ("D", True), ("D", False),
         ])
+
+    def test_repeated_shifted_chords_never_send_base_virtual_buttons(self):
+        self.profile.virtual_buttons = (6, 7, 8, 28)
+        self.profile.bindings["1+"]["b8"] = Binding(("Alt", "P"))
+        log = self.keyboard.events
+
+        def output(buttons):
+            log.append(("virtual", buttons))
+
+        self.step(28, button_output=output)
+        self.step(28, 7, button_output=output)
+        self.assertEqual(log[-1], ("virtual", {7}))
+        self.step(28, 6, 7, 8, button_output=output)
+        self.assertEqual(log[-3:], [("virtual", set()), ("Alt", True), ("P", True)])
+        for _ in range(3):
+            self.step(28, 6, button_output=output)
+            self.step(28, 6, 8, button_output=output)
+            self.assertEqual(log[-3:], [("virtual", set()), ("Alt", True), ("P", True)])
+        self.step(28, 8, button_output=output)
+        self.assertEqual(log[-3:], [("virtual", set()), ("P", False), ("Alt", False)])
+        self.step(28, button_output=output)
+        self.step(28, 8, button_output=output)
+        self.assertEqual(log[-1], ("virtual", {8}))
+
+    def test_virtual_buttons_wait_for_fresh_press_when_output_resumes(self):
+        self.engine.keyboard = None
+        self.profile.virtual_buttons = (7,)
+        snapshots = []
+        self.step(button_output=snapshots.append)
+        self.step(7, button_output=snapshots.append)
+        self.step(7, allow_output=False, button_output=snapshots.append)
+        self.step(7, button_output=snapshots.append)
+        self.step(button_output=snapshots.append)
+        self.step(7, button_output=snapshots.append)
+        self.assertEqual(snapshots, [set(), {7}, set(), set(), set(), {7}])
 
     def test_manual_mode_and_disabled_pinkie_make_buttons_assignable(self):
         self.profile.pinkie = False
@@ -252,6 +288,46 @@ class EngineTests(unittest.TestCase):
 
         self.assertEqual(self.keyboard.events, [("F", True), ("F", False)] * 2)
         self.assertIsNone(self.engine.next_deadline)
+
+    def test_repeated_shifted_taps_restart_a_single_key_pulse_before_it_expires(self):
+        self.profile.bindings["1+"]["b5"] = Binding((), macro=KeyMacro(press=(
+            KeyStep(0, "J", True), KeyStep(143, "J", False),
+        )))
+        self.step(28, 6, now=0)
+        for timestamp in (0.1, 0.233, 0.366):
+            self.step(28, 6, 5, now=timestamp)
+            self.step(28, 6, now=timestamp + 0.04)
+        self.step(28, 6, now=0.52)
+
+        self.assertEqual(self.engine.layer, "1+")
+        self.assertEqual(self.keyboard.events, [("J", True), ("J", False)] * 3)
+        self.assertIsNone(self.engine.next_deadline)
+
+    def test_layer_change_releases_the_old_chord_before_reusing_its_key(self):
+        self.profile.bindings["1"]["b11"] = Binding(("Shift", "J"))
+        self.profile.bindings["1+"]["b5"] = Binding(("J",))
+        self.step(28, now=0)
+        self.step(28, 11, now=0.1)
+        self.step(28, 6, 5, now=0.2)
+        self.step(28, 6, now=0.3)
+
+        self.assertEqual(self.keyboard.events, [("Shift", True), ("J", True), ("J", False),
+                                                ("Shift", False), ("J", True), ("J", False)])
+
+    def test_restarting_a_pulse_does_not_release_a_key_held_by_another_control(self):
+        self.profile.bindings["1+"]["b5"] = Binding((), macro=KeyMacro(press=(
+            KeyStep(0, "J", True), KeyStep(143, "J", False),
+        )))
+        self.profile.bindings["1+"]["b7"] = Binding(("J",))
+        self.step(28, 6, now=0)
+        self.step(28, 6, 5, 7, now=0.1)
+        self.step(28, 6, 7, now=0.14)
+        self.step(28, 6, 5, 7, now=0.233)
+        self.step(28, 6, 7, now=0.273)
+        self.step(28, 6, 7, now=0.4)
+        self.step(28, 6, now=0.5)
+
+        self.assertEqual(self.keyboard.events, [("J", True), ("J", False)])
 
     def test_layer_change_releases_keys_from_an_older_finishing_press(self):
         self.profile.bindings["1"]["b1"] = Binding((), macro=KeyMacro(press=(

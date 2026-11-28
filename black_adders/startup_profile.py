@@ -1,6 +1,5 @@
 """Restore the last saved profile at sign-in and migrate older libraries."""
 
-import errno
 from hashlib import sha256
 from itertools import count
 import json
@@ -9,7 +8,7 @@ from pathlib import Path
 import stat
 import tempfile
 
-from .profile import read_profile_bytes
+from .profile import publish_new_profile, read_profile_bytes
 
 
 _MAX_STATE_BYTES = 4096
@@ -48,7 +47,7 @@ class StartupProfileState:
         return True
 
     def _member(self, name):
-        if (not isinstance(name, str) or not name.endswith(".bap.json")
+        if (not isinstance(name, str) or not name.casefold().endswith(".json")
                 or any(character in name for character in "/\\:\0")):
             return None
         path = self.library / name
@@ -64,7 +63,7 @@ def migrate_library(legacy, library):
     last = old_state.last_profile()
     migrated_last = None
     for source in sorted(legacy.iterdir()):
-        if not source.name.endswith(".bap.json") or not _regular_file(source, allow_cloud=True):
+        if not is_profile_file(source):
             continue
         try:
             data = read_profile_bytes(source)
@@ -82,6 +81,7 @@ def migrate_library(legacy, library):
 
 def _migrate_profile(library, name, data):
     target = library / name
+    extension = ".bap.json" if name.casefold().endswith(".bap.json") else ".json"
     digest = sha256(name.encode("utf-8", errors="surrogatepass") + b"\0" + data).hexdigest()[:24]
     for index in count(1):
         try:
@@ -95,7 +95,7 @@ def _migrate_profile(library, name, data):
                 except ValueError:
                     pass
         suffix = "" if index == 1 else f"-{index}"
-        target = library / f"migrated-{digest}{suffix}.bap.json"
+        target = library / f"migrated-{digest}{suffix}{extension}"
 
 
 def _copy_exclusive(target, data):
@@ -107,27 +107,14 @@ def _copy_exclusive(target, data):
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
-        if os.name == "nt":
-            temporary.rename(target)
-        else:
-            try:
-                os.link(temporary, target)
-            except OSError as error:
-                if error.errno not in (errno.ENOSYS, errno.ENOTSUP, errno.EPERM):
-                    raise
-                # Some redirected Linux folders cannot create hard links.
-                stream = target.open("xb")
-                try:
-                    with stream:
-                        stream.write(data)
-                        stream.flush()
-                        os.fsync(stream.fileno())
-                except BaseException:
-                    target.unlink(missing_ok=True)
-                    raise
+        publish_new_profile(temporary, target)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def is_profile_file(path):
+    return path.suffix.casefold() == ".json" and _regular_file(path, allow_cloud=True)
 
 
 def _regular_file(path, *, allow_cloud=False):

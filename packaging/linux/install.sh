@@ -60,6 +60,7 @@ Comment=Profile editor for the X52 Pro
 Comment[cs]=Editor profilů pro X52 Pro
 Exec=python3 "{argument}"
 Icon=black-adders-profiler
+StartupWMClass=Blackaddersprofiler
 Terminal=false
 Categories=Game;Utility;
 ''', encoding='utf-8')

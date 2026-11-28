@@ -2,7 +2,10 @@ from .i18n import tr
 
 
 VIRTUAL_AXES = ("X", "Y", "Z", "Rx", "Ry", "Rz", "Slider1", "Slider2")
+LINUX_VIRTUAL_DEVICE_NAME = "X52 Professional H.O.T.A.S"
 MICRO_AXES = ("MicroX", "MicroY")
+BMS_VIRTUAL_ROUTES = {"X": "X", "Y": "Y", "Z": "Z", "Rx": "Rx", "Ry": "Ry", "Rz": "Rz",
+                      "MicroX": "Slider1", "MicroY": "Slider2"}
 NATIVE_AXIS = "native"
 AXES = VIRTUAL_AXES + MICRO_AXES
 DIRECTIONS = ("up", "up-right", "right", "down-right", "down", "down-left", "left", "up-left")

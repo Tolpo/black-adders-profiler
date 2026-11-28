@@ -4,11 +4,11 @@ Black Adders Profiler is a desktop app for the Logitech and Saitek **X52 Profess
 
 ## Installation
 
-Download the package for your system from [GitHub Releases](https://github.com/Tolpo/black-adders-profiler/releases). The examples below use version 0.4.6. Use the filename that matches your download.
+Download the package for your system from [GitHub Releases](https://github.com/Tolpo/black-adders-profiler/releases). The examples below use version 0.4.8. Use the filename that matches your download.
 
 ### Windows 10 and 11 (x64)
 
-Run `BlackAddersProfiler-0.4.6-Windows-x64-Setup.exe`. You can choose the installation folder and whether to create desktop and Start menu shortcuts. When you update, the installer defaults to your existing installation folder. The package includes Python, Tk, and a signed vJoy installer. If you use native axes, you can skip vJoy. Installing vJoy requires Windows administrator approval.
+Run `BlackAddersProfiler-0.4.8-Windows-x64-Setup.exe`. You can choose the installation folder and whether to create desktop and Start menu shortcuts. When you update, the installer defaults to your existing installation folder. The package includes Python, Tk, and a signed vJoy installer. If you use native axes, you can skip vJoy. Installing vJoy requires Windows administrator approval.
 
 Open **Axes and devices → X52 Pro driver…** to download and run the official Logitech package for Windows x64. Black Adders Profiler verifies the download and its digital signature before opening the installer, which includes the driver, DirectOutput for the display, and the original Logitech Profiler. [Logitech X52 Pro download](https://support.logi.com/hc/en-us/articles/360025130594-X52-Professional-Space-Flight-H-O-T-A-S-Software)
 
@@ -19,7 +19,7 @@ In the same dialog, use **Disable at sign-in** to stop the original Logitech Pro
 Run the following command in the folder containing the downloaded package. The package requires Python 3.10 or later.
 
 ```sh
-sudo apt install ./black-adders-profiler_0.4.6_all.deb
+sudo apt install ./black-adders-profiler_0.4.8_all.deb
 ```
 
 Reconnect the joystick and open **Black Adders Profiler** from the application menu. The package installs udev rules that give the signed-in user access to the X52 Pro and to the virtual keyboard and joystick. Run Profiler as a regular user. To uninstall it, run `sudo apt remove black-adders-profiler`.
@@ -29,14 +29,14 @@ Reconnect the joystick and open **Black Adders Profiler** from the application m
 Run the following command in the folder containing the downloaded package. [pacman documentation](https://man.archlinux.org/man/pacman.8)
 
 ```sh
-sudo pacman -U ./black-adders-profiler-0.4.6-1-any.pkg.tar.zst
+sudo pacman -U ./black-adders-profiler-0.4.8-1-any.pkg.tar.zst
 ```
 
-The package adds Profiler to the application menu and installs udev rules for the X52 Pro and `uinput`. Reconnect the joystick after installation. To uninstall Profiler, run `sudo pacman -R black-adders-profiler`.
+The package adds Profiler to the application menu and applies udev rules to connected X52 Pro devices and `uinput`. Run Profiler from your desktop session as a regular user. On Wayland, the Tk window requires XWayland (`xorg-xwayland`). If the input monitor still shows the X52 Pro as disconnected, reconnect the joystick. To uninstall Profiler, run `sudo pacman -R black-adders-profiler`.
 
 ### Other Linux distributions
 
-Install Python 3.10 or later with Tk support, extract `black-adders-profiler-0.4.6-linux.tar.gz`, and run `./install.sh` from the extracted folder. The script adds Profiler to your application menu. Profiler uses the Linux kernel's built-in HID support. On systems that use udev and logind, run the following commands to set up device access.
+Install Python 3.10 or later with Tk support, extract `black-adders-profiler-0.4.8-linux.tar.gz`, and run `./install.sh` from the extracted folder. The script adds Profiler to your application menu. Profiler uses the Linux kernel's built-in HID support. On systems that use udev and logind, run the following commands to set up device access.
 
 ```sh
 sudo install -m 0644 70-black-adders-profiler.rules /etc/udev/rules.d/
@@ -49,7 +49,7 @@ Reconnect the joystick. If `uinput` does not load after a reboot, run `sudo modp
 
 ### Updates from GitHub
 
-Click **Updates…** at the bottom of the main window, then click **Check for updates**. Profiler can use an existing GitHub CLI session if `gh` is installed and signed in to an account with repository access. You can also enter a fine-grained token for `Tolpo/black-adders-profiler` with **Contents: Read-only** permission. A token entered in the dialog stays in memory for that update session. [GitHub personal access token settings](https://github.com/settings/personal-access-tokens)
+Open **Updates…** at the bottom of the main window to check the public GitHub releases. When an update is available, use **Download and install**. [Black Adders Profiler releases](https://github.com/Tolpo/black-adders-profiler/releases)
 
 Profiler selects the package for your installation and verifies its SHA-256 checksum against the GitHub release. On Windows, Profiler closes before launching the installer. On Linux, system packages use `pkexec` to authorize installation, and per-user `.tar.gz` installations run their own install script. Restart Profiler after an update on Linux.
 
@@ -58,7 +58,7 @@ Profiler selects the package for your installation and verifies its SHA-256 chec
 1. Connect the X52 Pro via USB and check the status at the top right. The **Input monitor** shows pressed buttons, POV hat direction, and the position of each axis exposed by the operating system.
 2. Click **Import** to open an existing profile or **New** to create your own.
 3. Select a mode and double-click a control. With the joystick connected, you can also click **Detect control**, then press a button, use a hat switch, or move an axis. On the **Keyboard shortcut** tab, click **Record shortcut…**, press a shortcut such as `Ctrl + Shift + F`, and release the keys. You can also enter a combination of up to eight keys manually, starting with the modifiers.
-4. Click **Save** to store the profile in the library. **Export** creates a portable `.bap.json` file that works on Windows and Linux.
+4. Click **Save** to store the profile in the library as `Profile Name.json`. **Export** suggests the same name for a portable copy that works on Windows and Linux.
 5. With the profile selected, click **Activate** and switch to the game. Leave Profiler running with its window open or minimized. Profiler holds the bound keys while the input is active and releases them when it ends.
 
 Profiler sends keystrokes to the window with focus and pauses output while its own window has focus. It processes the profile locally while you play. Games can still read the original joystick inputs directly. Windows restricts applications from sending keystrokes to windows running with higher privileges. [Microsoft SendInput documentation](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput)
@@ -89,13 +89,19 @@ Pressing a button or moving a hat switch selects its row in the open list of bin
 Select a layer and click **Axis output**. You can assign keys, a native X52 Pro axis, or a virtual axis to each input. The Pinkie layer can inherit or override the base mode’s output. Selecting a native or virtual axis disables key bindings for both directions of that axis in the selected layer.
 
 - **Native X52 Pro axis** uses the input reported to the operating system by the joystick. Select **X52 Pro** in the game. A native axis may remain available to the game after a layer change. Use virtual axes to control output by mode.
-- **Virtual axis** routes values to the selected axis of a separate virtual joystick. On Windows, Profiler uses vJoy device **1**. On Linux, activating a profile creates a **Black Adders Profiler Virtual Joystick** through `uinput`. [vJoy](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0) · [uinput documentation](https://docs.kernel.org/input/uinput.html)
+- **Virtual axis** routes values to **vJoy Device** on Windows (device **1**) and **X52 Professional H.O.T.A.S** on Linux. Profiler creates the Linux device through `uinput` at startup and centers its axes when you deactivate a profile. Keep Profiler running while you switch profiles or play so the game can keep using the same device. [vJoy](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0) · [uinput documentation](https://docs.kernel.org/input/uinput.html)
 
 **Axes and devices** shows the physical axes and their current positions. On Windows, you can install native X52 Pro mapping from Alexandre Simoes Tavares’s project. Profiler backs up the original settings so you can restore them. Reconnect the joystick and start the game to load the new settings. Games with an axis limit may stop listing the physical rudder axis. [X52 PRO Mouse Ministick to Axes](https://github.com/alex-smtv/X52-PRO-Mouse-Ministick-to-Axes)
 
 When you activate a profile that uses the microstick as axes, Profiler disables the separate emulated mouse **SaitekMouse** if Windows reports it. This also disables clicking and scrolling for that virtual device. Windows requests administrator approval only when the device state changes. **Axes and devices → Restore mouse** re-enables emulation.
 
-In Falcon BMS Launcher v3, open **Controls → All Axes → TQS: Cursor X & Y**. In the preview, bind the X52 Pro microstick movement if you use native axes. For virtual output, select the X and Y axes of the vJoy device. [Falcon BMS Launcher v3 guide](https://github.com/BenchmarkSims/FalconBMS-LauncherV3#mapping-the-stick-and-cursor-ministick)
+For one device in Falcon BMS, open **Axis output → Falcon BMS preset** in Profiler. The preset maps the stick, throttle, rotaries and rudder to virtual X, Y, Z, Rx, Ry and Rz. It maps the microstick to Slider and Dial. The physical precision slider remains available for key bindings. By default the preset applies to the selected layer. Use **Apply to all enabled layers** to use the same analog routes in every active mode and Pinkie layer. The **Sent** column shows the values delivered to the virtual joystick while the profile and layer are active.
+
+Activate the profile before starting Falcon BMS Launcher. Under **Controls → All Axes**, bind the flight axes and **TQS: Cursor X & Y** under **X52 Professional H.O.T.A.S** on Linux or **vJoy Device** on Windows. Use Slider for Cursor X and Dial for Cursor Y. On Windows, enable those axes in **Configure vJoy** for device **1**. On CachyOS, GE-Proton exposes the same product ID and axis order through DirectInput, so Falcon BMS Launcher can reuse bindings created under either name. If an earlier Linux build used **Black Adders Profiler Virtual Joystick**, move its saved assignments to **X52 Professional H.O.T.A.S** once. [Falcon BMS Launcher binding files](https://github.com/BenchmarkSims/FalconBMS-LauncherV3#current-json-binding-files) · [Proton DirectInput](https://github.com/ValveSoftware/wine/blob/proton_10.0/dlls/dinput/joystick_hid.c#L628-L638)
+
+Profiles with virtual button assignments send the selected buttons through the same virtual joystick. For each routed button, assign the base action to the virtual device in the game and clear its old physical assignment. Profiler suspends those virtual buttons while Pinkie is held. On Windows, set the button count for vJoy device **1** to cover the highest routed button number.
+
+To use Pinkie shortcuts with native X52 Pro axes and keyboard output, assign the game's keyboard shortcut in the base layer and the desired shortcut in the Pinkie layer. Clear the corresponding direct button assignment in Falcon BMS Launcher. Falcon BMS can report a physical button in its input monitor even when that button has no action assigned. [Falcon BMS Launcher controls](https://github.com/BenchmarkSims/FalconBMS-LauncherV3)
 
 ### X52 Pro display
 
@@ -103,7 +109,7 @@ The multifunction display (MFD) shows the active mode on the first line, the hel
 
 ### Importing `.pr0` profiles
 
-The importer converts programmed modes and Pinkie layers, key bindings, macros, and individual vertical scroll actions. For axes, it supports three position bands with a neutral center and commands triggered by movement direction. It converts sensitivity for directional axes linearly into the number of actions from end to end. If a profile uses the microstick to move the mouse, the importer assigns virtual X and Y axes in that layer. The import summary lists unsupported items. You can edit the imported profile and save it as `.bap.json`. Profiler also opens profiles saved in earlier versions.
+The importer converts programmed modes and Pinkie layers, key bindings, macros, and individual vertical scroll actions. For axes, it supports three position bands with a neutral center and commands triggered by movement direction. It converts sensitivity for directional axes linearly into the number of actions from end to end. If a profile uses the microstick to move the mouse, the importer assigns virtual X and Y axes in that layer. The import summary lists unsupported items. You can edit the imported profile and save it as a `.json` profile.
 
 **Timed keys** lets a single button run a macro that presses and releases a sequence of keys with the original delays. Separate steps can run when you press, hold, or release the button.
 
@@ -114,6 +120,8 @@ To record a full sequence, select a phase and click **Record macro**. Play the s
 ## Saved profiles
 
 Profiler saves profiles in `Documents/Black Adders Profiler/profiles` for the current user. It uses the system’s Documents folder, including a redirected folder on Windows or the XDG-configured location on Linux.
+
+Profile filenames follow the display name, for example `Training Falcon.json`. If that filename is already in use, Profiler adds a number such as `Training Falcon (2).json`. Existing `.bap.json` profiles still open and get a named `.json` file when you save them. Renaming the saved file also updates the last used profile at sign-in.
 
 On first launch after updating, Profiler copies existing profiles from the application data directory. It retains profiles already saved in Documents and the setting to restore the last used profile. The original files in the application data directory remain available as a backup.
 

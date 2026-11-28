@@ -1,8 +1,13 @@
+import errno
+from itertools import count
 import json
 import os
+import re
+import shutil
 import sys
 import tempfile
-from dataclasses import dataclass, field
+import unicodedata
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from . import APP_NAME
@@ -57,6 +62,7 @@ class Profile:
     axis_limits: dict[str, dict[str, tuple[int, int]]] = field(default_factory=layer_map)
     enabled_modes: tuple[str, ...] = MODES
     axis_steps: dict[str, dict[str, int]] = field(default_factory=layer_map)
+    virtual_buttons: tuple[int, ...] = ()
 
     def mode_for(self, requested):
         return requested if requested in self.enabled_modes else self.enabled_modes[0]
@@ -84,6 +90,16 @@ class Profile:
 
     def virtual_routes_for(self, layer):
         return {source: target for source, target in self.routes_for(layer).items() if target != NATIVE_AXIS}
+
+    def with_axis_routes(self, layer, routes, *, all_layers=False):
+        if all_layers:
+            if layer.endswith("+"):
+                routes = self.axis_routes[layer[0]] | routes
+            routes = {source: target for source, target in routes.items() if target}
+            layers = {active: {} if active.endswith("+") else routes.copy() for active in self.active_layers}
+        else:
+            layers = {layer: routes}
+        return replace(self, axis_routes=self.axis_routes | layers)
 
     def conflicting_axis_layer(self):
         for layer in self.active_layers:
@@ -118,7 +134,7 @@ def read_profile_bytes(path):
 
 def load_profile(path):
     source = json.loads(read_profile_bytes(path).decode("utf-8-sig"))
-    if not isinstance(source, dict) or type(source.get("version")) is not int or source["version"] not in (1, 2, 3, 4):
+    if not isinstance(source, dict) or type(source.get("version")) is not int or source["version"] not in (1, 2, 3, 4, 5):
         raise ValueError(tr("Tento formát nebo verze profilu není podporovaná.",
                             "This profile format or version is unsupported."))
     name = source.get("name")
@@ -144,8 +160,13 @@ def load_profile(path):
             or any(mode not in MODES for mode in enabled) or len(set(enabled)) != len(enabled)):
         raise ValueError(tr("Profil musí mít alespoň jeden platný režim bez opakování.",
                             "The profile must have at least one valid mode and no duplicates."))
+    buttons = source.get("virtualButtons", [])
+    if not isinstance(buttons, list) or any(type(button) is not int or not 1 <= button <= 39 for button in buttons):
+        raise ValueError(tr("Virtuální tlačítka musí být v rozsahu B01 až B39.",
+                            "Virtual buttons must be numbered from B01 to B39."))
     result = Profile(name=name.strip(), names=names, threshold=threshold, pinkie=pinkie, automatic=automatic,
-                     enabled_modes=tuple(mode for mode in MODES if mode in enabled))
+                     enabled_modes=tuple(mode for mode in MODES if mode in enabled),
+                     virtual_buttons=tuple(sorted(set(buttons))))
     for layer, mapping in mappings.items():
         if not isinstance(mapping, dict):
             raise ValueError(tr(f"Neplatný seznam přiřazení v režimu {layer}.",
@@ -249,7 +270,7 @@ def encode_binding(binding):
     return result
 
 
-def save_profile(profile, path):
+def save_profile(profile, path, *, replace_existing=True):
     path = Path(path)
     version = 3 if any(NATIVE_AXIS in mapping.values() for mapping in profile.axis_routes.values()) else 2
     data = {"version": version, "name": profile.name, "device": "X52 Pro", "threshold": profile.threshold,
@@ -264,6 +285,8 @@ def save_profile(profile, path):
         data.update(version=4, axisSteps=profile.axis_steps)
     if any(binding.wheel for mapping in profile.bindings.values() for binding in mapping.values()):
         data["version"] = 4
+    if profile.virtual_buttons:
+        data.update(version=5, virtualButtons=profile.virtual_buttons)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
@@ -271,10 +294,77 @@ def save_profile(profile, path):
             temporary = Path(file.name)
             json.dump(data, file, ensure_ascii=False, indent=2)
             file.write("\n")
-        os.replace(temporary, path)
+            file.flush()
+            os.fsync(file.fileno())
+        if replace_existing:
+            os.replace(temporary, path)
+        else:
+            publish_new_profile(temporary, path)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def publish_new_profile(temporary, target):
+    """Publish a completed file without replacing another profile."""
+    if os.name == "nt":
+        temporary.rename(target)
+        return
+    try:
+        os.link(temporary, target)
+    except OSError as error:
+        if error.errno not in (errno.ENOSYS, errno.ENOTSUP, errno.EPERM):
+            raise
+        # Some redirected profile folders cannot create hard links.
+        with temporary.open("rb") as source:
+            stream = target.open("xb")
+            try:
+                with stream:
+                    shutil.copyfileobj(source, stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            except BaseException:
+                target.unlink(missing_ok=True)
+                raise
+
+
+_UNSAFE_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f\ud800-\udfff]')
+_DOS_NAME = re.compile(r"CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]", re.IGNORECASE)
+
+
+def profile_filename(name):
+    """Return a portable filename while leaving the profile's display name intact."""
+    stem = _UNSAFE_FILENAME.sub("_", unicodedata.normalize("NFC", name)).strip(" .")
+    if _DOS_NAME.fullmatch(stem.partition(".")[0].rstrip()):
+        stem = "_" + stem
+    # Leave room for the extension and a duplicate number within 255 UTF-8 bytes.
+    stem = stem.encode("utf-8")[:230].decode("utf-8", errors="ignore").rstrip(" .")
+    return f"{stem or 'Profile'}.json"
+
+
+def save_named_profile(profile, directory, previous=None, previous_name=None):
+    """Save to an available name and return the new path without removing the old file."""
+    directory.mkdir(parents=True, exist_ok=True)
+    if previous is not None and previous.parent.absolute() != directory.absolute():
+        raise ValueError(tr("Původní profil je mimo knihovnu.", "The original profile is outside the library."))
+    filename = profile_filename(profile.name)
+    stem = filename.removesuffix(".json")
+    if (previous is not None and previous_name == profile.name
+            and re.fullmatch(rf"{re.escape(stem)}(?: \([0-9]+\))?\.json", previous.name)):
+        save_profile(profile, previous)
+        return previous
+
+    occupied = {unicodedata.normalize("NFC", path.name).casefold() for path in directory.iterdir()
+                if previous is None or path.name != previous.name}
+    for index in count(1):
+        path = directory / (filename if index == 1 else f"{stem} ({index}).json")
+        if path.name.casefold() in occupied:
+            continue
+        try:
+            save_profile(profile, path, replace_existing=path == previous)
+        except FileExistsError:
+            continue
+        return path
 
 
 def library_path():

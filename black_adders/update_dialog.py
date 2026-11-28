@@ -4,22 +4,19 @@ from queue import Empty, SimpleQueue
 from threading import Thread
 import tkinter as tk
 from tkinter import messagebox, ttk
-import webbrowser
 
 from . import VERSION
 from .i18n import tr
-from .updates import (UpdateError, check_update, discard_update, download_update, github_cli_token,
-                      start_install)
+from .updates import UpdateError, check_update, discard_update, download_update, start_install
 
 
 def _error_message(error):
     messages = {
-        "auth_required": ("Přihlas se přes GitHub CLI nebo zadej platný přístupový token.",
-                          "Sign in with GitHub CLI or enter a valid access token."),
-        "forbidden": ("GitHub odmítl požadavek. Zkontroluj oprávnění tokenu nebo zkus kontrolu později.",
-                      "GitHub rejected the request. Check the token permissions or try again later."),
-        "not_found": ("Přihlašovací údaje nemají přístup k repozitáři nebo repozitář nemá vydání.",
-                      "These credentials cannot access the repository or it has no published release."),
+        "forbidden": ("GitHub odmítl požadavek. Zkus kontrolu později.",
+                      "GitHub rejected the request. Try again later."),
+        "not_found": ("GitHub veřejné vydání nenašel.", "GitHub could not find a public release."),
+        "rate_limited": ("GitHub omezil počet požadavků. Zkus kontrolu později.",
+                         "GitHub has limited the number of requests. Try again later."),
         "network": ("Připojení ke GitHubu selhalo. Zkus to znovu.",
                     "Could not connect to GitHub. Try again."),
         "invalid_release": ("GitHub vrátil neplatné údaje o vydání.", "GitHub returned invalid release information."),
@@ -40,19 +37,9 @@ def open_updates(app):
     title = tr("Aktualizace", "Updates")
     window, body = app.open_dialog(title, 525)
     update = None
-    token = tk.StringVar(value="")
-    status = tk.StringVar(value=tr("Nainstalovaná verze {version}", "Installed version {version}")
-                          .format(version=VERSION))
-    help_text = tr("Pokud už jsi přihlášený přes GitHub CLI, nech pole prázdné. Jinak zadej token pro "
-                   "Tolpo/black-adders-profiler s oprávněním Contents: Read-only. Profiler token neukládá.",
-                   "If you are already signed in with GitHub CLI, leave the field blank. Otherwise enter a token "
-                   "for Tolpo/black-adders-profiler with Contents: Read-only access. Profiler does not save the token.")
-    ttk.Label(body, text=help_text, wraplength=480, justify="left").pack(fill="x", pady=(0, 9))
-    ttk.Label(body, text=tr("Přístupový token GitHubu", "GitHub access token")).pack(anchor="w")
-    credential = ttk.Entry(body, textvariable=token, show="*")
-    credential.pack(fill="x", pady=(3, 6))
-    ttk.Button(body, text=tr("Vytvořit token na GitHubu…", "Create a GitHub token…"), command=lambda: webbrowser.open(
-        "https://github.com/settings/personal-access-tokens/new")).pack(anchor="w")
+    current_version = tr("Nainstalovaná verze {version}", "Installed version {version}").format(version=VERSION)
+    ttk.Label(body, text=current_version).pack(anchor="w")
+    status = tk.StringVar()
     ttk.Label(body, textvariable=status, wraplength=480, justify="left").pack(fill="x", pady=12)
     actions = ttk.Frame(body)
     actions.pack(fill="x")
@@ -61,17 +48,16 @@ def open_updates(app):
         if not app.update_busy:
             window.destroy()
 
-    def busy(active):
-        app.update_busy = active
+    def busy(active, *, dismissible=False):
+        app.update_busy = active and not dismissible
         state = "disabled" if active else "normal"
         check_button.configure(state=state)
-        close_button.configure(state=state)
-        credential.configure(state=state)
+        close_button.configure(state="normal" if dismissible else state)
         install_button.configure(state="normal" if not active and update is not None else "disabled")
 
-    def run(action, on_success, failure):
+    def run(action, on_success, failure, *, dismissible=False):
         results = SimpleQueue()
-        busy(True)
+        busy(True, dismissible=dismissible)
 
         def work():
             try:
@@ -82,10 +68,12 @@ def open_updates(app):
                 results.put((None, UpdateError(failure)))
 
         def complete():
+            if not window.winfo_exists():
+                return
             try:
                 value, error = results.get_nowait()
             except Empty:
-                window.after(100, complete)
+                app.root.after(100, complete)
                 return
             busy(False)
             if error is None:
@@ -94,12 +82,11 @@ def open_updates(app):
                 status.set(_error_message(error))
 
         Thread(target=work, daemon=True).start()
-        window.after(100, complete)
+        app.root.after(100, complete)
 
     def check():
         nonlocal update
         update = None
-        secret = token.get().strip()
         status.set(tr("Kontroluji vydání na GitHubu…", "Checking GitHub releases…"))
 
         def checked(result):
@@ -112,7 +99,7 @@ def open_updates(app):
                        .format(version=update.version, package=update.name))
             busy(False)
 
-        run(lambda: check_update(secret or github_cli_token()), checked, "network")
+        run(check_update, checked, "network", dismissible=True)
 
     def install():
         nonlocal update
@@ -125,7 +112,6 @@ def open_updates(app):
                                     "Profiler will close before the installer starts.")
         if not messagebox.askyesno(title, prompt.format(version=requested.version), parent=window):
             return
-        secret = token.get().strip()
         status.set(tr("Stahuji a ověřuji balíček…", "Downloading and verifying the package…"))
 
         def downloaded(path):
@@ -139,7 +125,6 @@ def open_updates(app):
                 discard_update(path)
                 status.set(_error_message(error))
                 return
-            token.set("")
             if requested.kind == "windows":
                 app.shutdown()
                 return
@@ -167,7 +152,7 @@ def open_updates(app):
 
             window.after(250, wait_for_install)
 
-        run(lambda: download_update(requested, secret or github_cli_token()), downloaded, "download_failed")
+        run(lambda: download_update(requested), downloaded, "download_failed")
 
     check_button = ttk.Button(actions, text=tr("Zkontrolovat aktualizace", "Check for updates"), command=check)
     check_button.pack(side="left")
@@ -179,3 +164,4 @@ def open_updates(app):
     window.protocol("WM_DELETE_WINDOW", close)
     window.bind("<Escape>", lambda _event: close())
     check_button.focus_set()
+    check()

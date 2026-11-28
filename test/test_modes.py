@@ -11,7 +11,7 @@ class ProfilerModeTests(unittest.TestCase):
         profiler = Profiler.__new__(Profiler)
         profiler.profile = Profile()
         profiler.root = Mock()
-        profiler.root.grab_current.return_value = None
+        profiler.root.tk.call.return_value = ""
         profiler.tree = Mock()
         profiler.tree.exists.side_effect = lambda control: control == "b3"
         profiler.refresh_rows = Mock()
@@ -31,7 +31,7 @@ class ProfilerModeTests(unittest.TestCase):
         profiler.tree.selection_set.assert_called_with("b3")
         self.assertEqual(profiler.refresh_rows.call_count, 2)
 
-        profiler.root.grab_current.return_value = object()
+        profiler.root.tk.call.return_value = ".!combobox.popdown"
         profiler.reveal_input({"b31"})
         self.assertIsNone(profiler.revealed_control)
         self.assertEqual(profiler.tree.selection_set.call_count, 2)

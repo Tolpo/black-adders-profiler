@@ -41,6 +41,12 @@ class _MacroRun:
         if self.phase != "press" or not self.macro.finish_press_on_release:
             self._start_release(now)
 
+    def is_immediate_key_pulse(self):
+        press = self.macro.press
+        return (len(press) == 2 and not self.macro.repeat and not self.macro.release
+                and press[0].pressed and press[0].delay_ms == 0
+                and press[0].key == press[1].key and not press[1].pressed)
+
     def take_step(self, now):
         if self.due is None or self.due > now:
             return None
@@ -81,7 +87,7 @@ class Engine:
     def _macro_runs(self):
         return chain(self._finishing_macros, self._macros.values())
 
-    def update(self, profile, buttons, axes, hats, mode, automatic, allow_output, *, now=None):
+    def update(self, profile, buttons, axes, hats, mode, automatic, allow_output, *, now=None, button_output=None):
         detected_modes = [button for button in (28, 29, 30) if button in buttons]
         # The switch can briefly report no contact or two contacts in transit.
         if len(detected_modes) == 1:
@@ -103,6 +109,15 @@ class Engine:
         self.active = active | motion
         self.layer = layer
 
+        reserved = {"b6"} if profile.pinkie else set()
+        if automatic:
+            reserved.update(("b28", "b29", "b30"))
+        eligible = active - self.blocked - reserved
+        if button_output is not None:
+            # Release the game's base buttons before emitting the shift layer's keyboard output.
+            routed = frozenset(button for button in profile.virtual_buttons if f"b{button}" in eligible)
+            button_output(routed if allow_output and not shifted else frozenset())
+
         if self.keyboard is None:
             return
         if not allow_output:
@@ -111,15 +126,15 @@ class Engine:
         if layer_changed:
             self._macros.clear()
             self._finishing_macros.clear()
+            # A new binding can use the same key with different modifiers.
+            # Release the old layer so the game sees a new key press.
+            self._sync_keys({})
 
-        reserved = {"b6"} if profile.pinkie else set()
-        if automatic:
-            reserved.update(("b28", "b29", "b30"))
-        reserved.update(f"a{axis}{sign}" for axis in profile.routes_for(layer) for sign in ("−", "+"))
+        eligible.difference_update(f"a{axis}{sign}" for axis in profile.routes_for(layer) for sign in ("−", "+"))
         chords = {}
         macros = {}
         scrolls = []
-        for control in sorted(active - self.blocked - reserved):
+        for control in sorted(eligible):
             binding = profile.binding(layer, control)
             if binding is None:
                 continue
@@ -141,8 +156,10 @@ class Engine:
         for control, macro in macros.items():
             run = self._macros.get(control)
             if run is None or not run.held or run.macro != macro:
-                if run is not None and not run.held:
-                    # A new press may arrive while the previous press or release is finishing.
+                # Consecutive taps of a single key need separate edges even if
+                # the previous pulse has not expired. Compound macros can finish.
+                if (run is not None and not run.held
+                        and (run.macro != macro or not run.is_immediate_key_pulse())):
                     self._finishing_macros.append(run)
                 self._macros[control] = _MacroRun(macro, timestamp)
         self._start_axis_pulses(timestamp, scrolls)

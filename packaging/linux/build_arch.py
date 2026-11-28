@@ -12,24 +12,19 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
-from build import APP, APP_ICON, DESKTOP, ROOT, RULE, VERSION, application_files, device_rule
+from build import APP, APP_ICON, DESKTOP, DEVICE_SETUP, ROOT, RULE, VERSION, application_files, device_rule
 
 
 PACKAGE_VERSION = f"{VERSION}-1"
 APP_DIR = f"usr/share/{APP}"
 LAUNCHER = b'#!/bin/sh\nexec /usr/bin/python -B /usr/share/black-adders-profiler/launch.pyw "$@"\n'
-INSTALL = b"""post_install() {
-    if udevadm control --ping 2>/dev/null; then
-        udevadm control --reload-rules || true
-        modprobe uinput || true
-        udevadm trigger --subsystem-match=misc --sysname-match=uinput || true
-    fi
-}
+INSTALL = f"""post_install() {{
+{DEVICE_SETUP}}}
 
-post_upgrade() {
+post_upgrade() {{
     post_install
-}
-"""
+}}
+""".encode("utf-8")
 
 
 def package_files():
@@ -72,7 +67,7 @@ depend = hicolor-icon-theme
 depend = python-gobject
 depend = libayatana-appindicator
 depend = polkit
-optdepend = xorg-xwayland: graphical interface on Wayland desktops
+optdepend = xorg-xwayland: required for the Tk window in a Wayland session
 """.encode("utf-8")
 
 

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from black_adders.controls import NATIVE_AXIS, virtual_axis_values
+from black_adders.controls import BMS_VIRTUAL_ROUTES, NATIVE_AXIS, VIRTUAL_AXES, virtual_axis_values
 from black_adders.profile import Binding, LAYERS, MAX_PROFILE_BYTES, MODES, Profile, load_profile, save_profile
 
 
@@ -38,6 +38,19 @@ class ProfileTests(unittest.TestCase):
         self.assertTrue(profile.automatic)
         self.assertEqual(tuple(profile.bindings), LAYERS)
         self.assertEqual(profile.enabled_modes, MODES)
+        self.assertEqual(profile.virtual_buttons, ())
+
+    def test_virtual_buttons_round_trip_with_order_and_duplicates_normalized(self):
+        self.path.write_text(json.dumps({
+            "version": 5, "name": "Virtual buttons", "virtualButtons": [39, 3, 1, 3],
+        }), encoding="utf-8")
+        profile = load_profile(self.path)
+        self.assertEqual(profile.virtual_buttons, (1, 3, 39))
+        save_profile(profile, self.path)
+        stored = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(stored["version"], 5)
+        self.assertEqual(stored["virtualButtons"], [1, 3, 39])
+        self.assertEqual(load_profile(self.path), profile)
 
     def test_disabled_modes_round_trip_with_editable_saved_bindings(self):
         profile = Profile(enabled_modes=("1", "3"))
@@ -68,6 +81,11 @@ class ProfileTests(unittest.TestCase):
             {"enabledModes": ["1", "4"]},
             {"enabledModes": ["1", "1"]},
             {"enabledModes": "1"},
+            {"virtualButtons": [0]},
+            {"virtualButtons": [40]},
+            {"virtualButtons": [True]},
+            {"virtualButtons": ["1"]},
+            {"virtualButtons": 1},
             {"bindings": {"4": {}}},
             {"bindings": {"1": {"b0": {"keys": ["A"]}}}},
             {"bindings": {"1": {"b1": {"keys": ["Ctrl", "Ctrl"]}}}},
@@ -114,6 +132,30 @@ class ProfileTests(unittest.TestCase):
         self.assertTrue(restored.uses_micro_axes())
         self.assertEqual(restored.virtual_routes_for("1"), {"Slider1": "Z"})
         self.assertEqual(restored.routes_for("1+"), {"MicroY": NATIVE_AXIS, "Slider1": "Z"})
+
+    def test_bms_routes_are_opt_in_and_retain_stored_key_bindings(self):
+        profile = Profile(enabled_modes=("1", "3"))
+        profile.axis_routes["1"].update(MicroX="X", MicroY="Y")
+        profile.axis_routes["1+"].update(MicroX="", MicroY="")
+        profile.axis_routes["2"]["MicroX"] = NATIVE_AXIS
+        chord = Binding(("M",))
+        profile.bindings["1+"]["aMicroX+"] = chord
+
+        selected = profile.with_axis_routes("1", BMS_VIRTUAL_ROUTES.copy())
+        self.assertEqual(set(selected.virtual_routes_for("1").values()), set(VIRTUAL_AXES))
+        self.assertEqual(selected.virtual_routes_for("1+")["Ry"], "Ry")
+        self.assertNotIn("MicroX", selected.virtual_routes_for("1+"))
+        self.assertEqual(selected.virtual_routes_for("3"), {})
+        self.assertEqual(profile.virtual_routes_for("1"), {"MicroX": "X", "MicroY": "Y"})
+
+        all_layers = profile.with_axis_routes("1+", BMS_VIRTUAL_ROUTES, all_layers=True)
+        self.assertTrue(all(all_layers.virtual_routes_for(layer) == BMS_VIRTUAL_ROUTES
+                            for layer in all_layers.active_layers))
+        self.assertEqual(all_layers.axis_routes["2"], {"MicroX": NATIVE_AXIS})
+        self.assertEqual(all_layers.bindings["1+"]["aMicroX+"], chord)
+        self.assertIsNone(all_layers.conflicting_axis_layer())
+        save_profile(all_layers, self.path)
+        self.assertEqual(load_profile(self.path), all_layers)
 
     def test_failed_replacement_keeps_previous_profile_and_cleans_temp_file(self):
         save_profile(Profile(name="Původní"), self.path)

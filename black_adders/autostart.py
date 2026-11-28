@@ -17,6 +17,8 @@ _APPROVAL_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupAppr
 _RUN_NAME = "BlackAddersProfiler"
 _DESKTOP_NAME = "black-adders-profiler.desktop"
 _DESKTOP_OWNER = "X-BlackAddersProfiler-Launcher"
+_SYSTEM_LAUNCH = Path("/usr/share/black-adders-profiler/launch.pyw")
+_SYSTEM_EXECUTABLE = "/usr/bin/black-adders-profiler"
 
 
 def _legacy_windows_command():
@@ -98,7 +100,19 @@ def _entry_fields(path):
     except UnicodeError as error:
         raise OSError(tr("Záznam automatického spuštění nelze přečíst.",
                          "Could not read the startup entry.")) from error
-    return dict(line.split("=", 1) for line in content.splitlines() if "=" in line and not line.startswith("#"))
+    values = {}
+    in_entry = False
+    for line in content.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("["):
+            if in_entry:
+                break
+            in_entry = stripped == "[Desktop Entry]"
+        elif in_entry and not stripped.startswith("#"):
+            key, separator, value = line.partition("=")
+            if separator:
+                values[key.strip()] = value
+    return values
 
 
 def _desktop_value(value):
@@ -111,8 +125,8 @@ def _desktop_argument(value):
 
 
 def _linux_entry():
-    if _LAUNCH == Path("/usr/share/black-adders-profiler/launch.pyw"):
-        executable = "/usr/bin/black-adders-profiler"
+    if _LAUNCH == _SYSTEM_LAUNCH:
+        executable = _SYSTEM_EXECUTABLE
         arguments = (executable,)
     else:
         executable = sys.executable
@@ -124,14 +138,29 @@ def _linux_entry():
             f"{_DESKTOP_OWNER}={_desktop_value(str(_LAUNCH))}\n")
 
 
+def _owns_linux_entry(values):
+    owner = values.get(_DESKTOP_OWNER)
+    if owner is not None:
+        return owner == _desktop_value(str(_LAUNCH))
+    if values.get("Type") != "Application":
+        return False
+    # KDE can copy the application menu entry into the autostart directory.
+    command = values.get("Exec", "").removesuffix(" --autostart")
+    if _LAUNCH == _SYSTEM_LAUNCH:
+        name = Path(_SYSTEM_EXECUTABLE).name
+        return command in (_SYSTEM_EXECUTABLE, name, _desktop_argument(_SYSTEM_EXECUTABLE), _desktop_argument(name))
+    return command == f"python3 {_desktop_argument(str(_LAUNCH))}"
+
+
 def _set_linux(enabled):
     path = _linux_path()
     values = _entry_fields(path)
+    owned = _owns_linux_entry(values)
     if not enabled:
-        if values.get(_DESKTOP_OWNER) == _desktop_value(str(_LAUNCH)):
+        if owned:
             path.unlink(missing_ok=True)
         return
-    if path.exists() and _DESKTOP_OWNER not in values:
+    if path.exists() and not owned and _DESKTOP_OWNER not in values:
         raise OSError(tr("Záznam automatického spuštění už používá jiná aplikace.",
                          "Another application is already using the startup entry."))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -160,7 +189,7 @@ def is_enabled():
                                  and int.from_bytes(state[:4], "little") in (2, 6))
     if sys.platform.startswith("linux"):
         values = _entry_fields(_linux_path())
-        return (values.get(_DESKTOP_OWNER) == _desktop_value(str(_LAUNCH))
+        return (_owns_linux_entry(values)
                 and values.get("Hidden", "false").lower() != "true"
                 and values.get("X-GNOME-Autostart-enabled", "true").lower() != "false")
     return False

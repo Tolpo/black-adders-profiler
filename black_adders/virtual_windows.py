@@ -1,4 +1,4 @@
-"""Analog joystick output through an installed vJoy driver."""
+"""Send axes and buttons through an installed vJoy driver."""
 
 import ctypes as c
 from ctypes import wintypes as w
@@ -12,6 +12,7 @@ from .i18n import tr
 # Generic Desktop HID usages exposed by vJoy. Its second slider is named Dial.
 _USAGES = {"X": 0x30, "Y": 0x31, "Z": 0x32, "Rx": 0x33, "Ry": 0x34,
            "Rz": 0x35, "Slider1": 0x36, "Slider2": 0x37}
+_CONFIGURE_AXIS_NAMES = {"Slider1": "Slider (Slider1)", "Slider2": "Dial (Slider2)"}
 _OWN, _FREE, _BUSY, _MISSING = range(4)
 
 
@@ -34,7 +35,7 @@ def _load_library():
         raise OSError(tr("Virtuální osy vyžadují nainstalované vJoy s rozhraním vJoyInterface.dll.",
                          "Virtual axes require vJoy and its vJoyInterface.dll library."))
 
-    functions = (
+    _bind_functions(library, (
         ("vJoyEnabled", w.BOOL, ()),
         ("GetVJDStatus", c.c_int, (w.UINT,)),
         ("AcquireVJD", w.BOOL, (w.UINT,)),
@@ -43,7 +44,11 @@ def _load_library():
         ("GetVJDAxisMin", w.BOOL, (w.UINT, w.UINT, c.POINTER(w.LONG))),
         ("GetVJDAxisMax", w.BOOL, (w.UINT, w.UINT, c.POINTER(w.LONG))),
         ("SetAxis", w.BOOL, (w.LONG, w.UINT, w.UINT)),
-    )
+    ))
+    return library
+
+
+def _bind_functions(library, functions):
     for name, result, arguments in functions:
         try:
             function = getattr(library, name)
@@ -52,24 +57,29 @@ def _load_library():
                              f"The installed vJoy interface is missing the {name} function.")) from error
         function.restype = result
         function.argtypes = arguments
-    return library
 
 
 class WindowsVirtualAxes:
-    """An exclusive vJoy feeder that resets its configured axes on close."""
+    """An exclusive vJoy feeder that resets its configured controls on close."""
 
-    def __init__(self, device_id=1, axis_names=None):
+    def __init__(self, device_id=1, axis_names=None, *, button_count=0):
         if type(device_id) is not int or not 1 <= device_id <= 16:
             raise ValueError(tr("Číslo zařízení vJoy musí být v rozsahu 1–16.",
                                 "The vJoy device number must be between 1 and 16."))
+        if type(button_count) is not int or not 0 <= button_count <= 39:
+            raise ValueError(tr("Počet virtuálních tlačítek musí být od 0 do 39.",
+                                "The virtual button count must be between 0 and 39."))
         requested = set(axis_names) if axis_names is not None else None
-        if requested is not None and (not requested or requested - _USAGES.keys()):
+        if requested is not None and ((not requested and not button_count) or requested - _USAGES.keys()):
             raise ValueError(tr("Neplatný výběr výstupních os vJoy.", "Invalid selection of vJoy output axes."))
 
         self.device_id = device_id
         self._library = _load_library()
         self._ranges = {}
         self._values = {}
+        self._button_count = button_count
+        self._pressed_buttons = set(range(1, button_count + 1))
+        self._uncertain_buttons = set()
         self._owned = False
         if not self._library.vJoyEnabled():
             raise OSError(tr("Ovladač vJoy není spuštěný.", "The vJoy driver is not running."))
@@ -89,18 +99,27 @@ class WindowsVirtualAxes:
         if requested is None:
             requested = available
         if missing := requested - available:
-            names = ", ".join(name for name in _USAGES if name in missing)
+            names = ", ".join(_CONFIGURE_AXIS_NAMES.get(name, name) for name in _USAGES if name in missing)
             raise OSError(tr(f"Povol osy {names} pro zařízení {device_id} ve Configure vJoy.",
                              f"Enable axes {names} for device {device_id} in Configure vJoy."))
-        if not requested:
+        if not requested and not button_count:
             raise OSError(tr(f"Zařízení vJoy {device_id} nemá povolené žádné osy.",
                              f"vJoy device {device_id} has no enabled axes."))
+        if button_count:
+            _bind_functions(self._library, (
+                ("GetVJDButtonNumber", c.c_int, (w.UINT,)),
+                ("SetBtn", w.BOOL, (w.BOOL, w.UINT, c.c_ubyte)),
+            ))
+            if self._library.GetVJDButtonNumber(device_id) < button_count:
+                raise OSError(tr(f"V Configure vJoy nastav zařízení {device_id} alespoň {button_count} tlačítek.",
+                                 f"Set at least {button_count} buttons for device {device_id} in Configure vJoy."))
         if not self._library.AcquireVJD(device_id):
             raise OSError(tr(f"Nepodařilo se získat zařízení vJoy {device_id}.",
                              f"Could not acquire vJoy device {device_id}."))
         self._owned = True
 
         try:
+            self.update_buttons(())
             for name, usage in _USAGES.items():
                 if name not in requested:
                     continue
@@ -113,8 +132,10 @@ class WindowsVirtualAxes:
                 self._ranges[name] = (minimum.value, maximum.value)
             self.update({})
         except BaseException:
-            self._owned = False
-            self._library.RelinquishVJD(device_id)
+            try:
+                self.close()
+            except OSError:
+                pass
             raise
 
     def update(self, axes):
@@ -136,10 +157,35 @@ class WindowsVirtualAxes:
             raise OSError(tr(f"Zařízení vJoy {self.device_id} nepřijalo osy {axes}.",
                              f"vJoy device {self.device_id} rejected axes {axes}."))
 
+    def update_buttons(self, buttons):
+        if not self._owned:
+            return
+        pressed = {number for number in buttons if 1 <= number <= self._button_count}
+        pending = (pressed ^ self._pressed_buttons) | self._uncertain_buttons
+        failed = []
+        for number in sorted(pending, key=lambda value: (value in pressed, value)):
+            if not self._library.SetBtn(number in pressed, self.device_id, number):
+                # The SDK can update its cached position before the device write fails.
+                self._uncertain_buttons.add(number)
+                failed.append(f"B{number:02}")
+                continue
+            self._uncertain_buttons.discard(number)
+            if number in pressed:
+                self._pressed_buttons.add(number)
+            else:
+                self._pressed_buttons.discard(number)
+        if failed:
+            names = ", ".join(failed)
+            raise OSError(tr(f"Zařízení vJoy {self.device_id} nepřijalo tlačítka {names}.",
+                             f"vJoy device {self.device_id} rejected buttons {names}."))
+
     def close(self):
         if self._owned:
             try:
-                self.update({})
+                try:
+                    self.update_buttons(())
+                finally:
+                    self.update({})
             finally:
                 self._owned = False
                 self._library.RelinquishVJD(self.device_id)

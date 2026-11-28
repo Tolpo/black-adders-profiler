@@ -1,5 +1,6 @@
 """Read the X52 Pro through evdev and emit keys and scrolling through uinput."""
 
+from collections import deque
 import errno
 import fcntl
 import os
@@ -21,7 +22,7 @@ EV_REL = 0x02
 EV_ABS = 0x03
 SYN_REPORT = 0x00
 SYN_DROPPED = 0x03
-REL_X, REL_Y, REL_WHEEL = 0, 1, 8
+REL_X, REL_Y, REL_WHEEL, REL_WHEEL_HI_RES = 0, 1, 8, 11
 BTN_LEFT = 0x110
 BTN_JOYSTICK = 0x120
 BTN_TRIGGER_HAPPY = 0x2C0
@@ -106,10 +107,12 @@ class LinuxJoystick:
         self._axis_values = {}
         self._axis_limits = {}
         self._pressed = set()
-        self._resyncing = False
+        # Bound the backlog after a stalled UI so old inputs cannot replay indefinitely.
+        self._reports = deque(maxlen=16)
         raw_name = _query(fd, 0x06, 128).split(b'\0', 1)[0]
         self.name = raw_name.decode('utf-8', errors='replace') or 'X52 Pro'
         self._refresh_state()
+        self._latest = self._snapshot()
 
     @classmethod
     def open(cls):
@@ -168,7 +171,12 @@ class LinuxJoystick:
             self._axis_values[code] = value
             self._axis_limits[code] = minimum, maximum
 
+    @property
+    def has_pending_reports(self):
+        return bool(self._reports)
+
     def read(self):
+        resync = False
         while True:
             try:
                 data = os.read(self._fd, EVENT.size * 64)
@@ -178,12 +186,18 @@ class LinuxJoystick:
                 raise OSError(errno.ENODEV, tr('X52 Pro byl odpojen.', 'The X52 Pro was disconnected.'))
 
             for _seconds, _micros, event_type, code, value in EVENT.iter_unpack(data):
-                if self._resyncing:
-                    if event_type == EV_SYN and code == SYN_REPORT:
-                        self._refresh_state()
-                        self._resyncing = False
-                elif event_type == EV_SYN and code == SYN_DROPPED:
-                    self._resyncing = True
+                if event_type == EV_SYN and code == SYN_DROPPED:
+                    self._reports.clear()
+                    resync = True
+                elif resync:
+                    continue
+                elif event_type == EV_SYN and code == SYN_REPORT:
+                    snapshot = self._snapshot()
+                    # Keep wheel-button pulses and hat transitions even when they
+                    # start and end between two polls. Coalesce axis motion.
+                    if (snapshot[0], snapshot[2]) != (self._latest[0], self._latest[2]):
+                        self._reports.append(snapshot)
+                    self._latest = snapshot
                 elif event_type == EV_KEY and code in self._buttons:
                     button = self._buttons[code]
                     if value:
@@ -193,6 +207,14 @@ class LinuxJoystick:
                 elif event_type == EV_ABS and code in self._axis_values:
                     self._axis_values[code] = value
 
+        if resync:
+            # Query after draining the buffer to avoid replaying events older than
+            # the current device state returned by the ioctl.
+            self._refresh_state()
+            self._latest = self._snapshot()
+        return self._reports.popleft() if self._reports else self._latest
+
+    def _snapshot(self):
         axes = {}
         for code, name in self._axis_names.items():
             minimum, maximum = self._axis_limits[code]
@@ -252,7 +274,9 @@ class LinuxKeyboard:
         self._write_key(key, int(pressed))
 
     def repeat(self, key):
-        self._write_key(key, 2)
+        # libinput drops kernel repeat events. Retrigger the key and leave it down.
+        self.send(key, False)
+        self.send(key, True)
 
     def scroll(self, detents):
         if self._pointer is None:
@@ -260,7 +284,7 @@ class LinuxKeyboard:
             try:
                 # Identify this as a relative pointer so desktop input drivers accept its wheel.
                 fcntl.ioctl(fd, _ioctl_number(IOC_WRITE, 'U', 100, 4), EV_REL)
-                for code in (REL_X, REL_Y, REL_WHEEL):
+                for code in (REL_X, REL_Y, REL_WHEEL, REL_WHEEL_HI_RES):
                     fcntl.ioctl(fd, _ioctl_number(IOC_WRITE, 'U', 102, 4), code)
                 fcntl.ioctl(fd, _ioctl_number(IOC_WRITE, 'U', 100, 4), EV_KEY)
                 fcntl.ioctl(fd, _ioctl_number(IOC_WRITE, 'U', 101, 4), BTN_LEFT)
@@ -272,7 +296,9 @@ class LinuxKeyboard:
                 os.close(fd)
                 raise
             self._pointer = fd
-        packet = EVENT.pack(0, 0, EV_REL, REL_WHEEL, detents) + EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0)
+        packet = (EVENT.pack(0, 0, EV_REL, REL_WHEEL_HI_RES, 120 * detents)
+                  + EVENT.pack(0, 0, EV_REL, REL_WHEEL, detents)
+                  + EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0))
         if os.write(self._pointer, packet) != len(packet):
             raise OSError(errno.EIO, tr('Zápis rolování do virtuální myši selhal.',
                                         'Could not send scrolling to the virtual mouse.'))

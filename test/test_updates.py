@@ -1,4 +1,5 @@
 import base64
+from email.message import Message
 import hashlib
 import io
 import json
@@ -8,23 +9,23 @@ import tarfile
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.request import Request
 
 from black_adders import updates
 
 
-_CREDENTIAL = "test_only_release_credential"
 _PACKAGE_CONTENT = b"verified installer package"
 
 
 def _update(kind, contents=_PACKAGE_CONTENT):
-    return updates.Update("0.4.10", kind, 123, updates._asset_name(kind, "0.4.10"),
+    return updates.Update("0.4.10", kind, "v0.4.10", updates._asset_name(kind, "0.4.10"),
                           len(contents), hashlib.sha256(contents).hexdigest())
 
 
 def _asset(kind):
     update = _update(kind)
-    return {"name": update.name, "id": update.asset_id, "size": update.size,
+    return {"name": update.name, "size": update.size,
             "digest": "sha256:" + update.sha256, "state": "uploaded",
             "browser_download_url": "https://example.invalid/ignored"}
 
@@ -33,10 +34,10 @@ class ReleaseTests(unittest.TestCase):
     def load_release(self, kind, **fields):
         document = {"tag_name": "v0.4.10", "draft": False, "prerelease": False, "assets": [_asset(kind)]}
         document.update(fields)
-        with patch.object(updates, "_open_api", return_value=io.BytesIO(json.dumps(document).encode())) as api, \
+        with patch.object(updates, "_open_github", return_value=io.BytesIO(json.dumps(document).encode())) as api, \
                 patch.object(updates, "VERSION", "0.4.9"), patch.object(updates, "_package_kind", return_value=kind):
-            result = updates.check_update(_CREDENTIAL)
-        api.assert_called_once_with("/latest", _CREDENTIAL)
+            result = updates.check_update()
+        api.assert_called_once_with(updates._LATEST_RELEASE)
         return result
 
     def test_latest_comparison_and_platform_artifact_names(self):
@@ -65,14 +66,12 @@ class ReleaseTests(unittest.TestCase):
         with patch.object(updates.platform, "freedesktop_os_release", return_value={"ID_LIKE": "ubuntu debian"}):
             self.assertEqual(updates._linux_package_kind(), "debian")
 
-    def test_redirect_off_api_strips_token_and_rejects_unknown_origins(self):
-        request = Request(updates._API + "/assets/123")
-        request.add_unredirected_header("Authorization", "Bearer " + _CREDENTIAL)
+    def test_download_redirect_rejects_unknown_origins_and_insecure_urls(self):
+        request = Request(updates._RELEASE_DOWNLOAD + "/v0.4.10/package")
         handler = updates._ReleaseRedirect(True)
         target = "https://release-assets.githubusercontent.com/asset"
         redirected = handler.redirect_request(request, None, 302, "", {}, target)
         self.assertEqual(redirected.full_url, target)
-        self.assertIsNone(redirected.get_header("Authorization"))
         for url in ("http://release-assets.githubusercontent.com/asset",
                     "https://release-assets.githubusercontent.com.attacker.invalid/asset",
                     "https://release-assets.githubusercontent.com:444/asset"):
@@ -80,6 +79,32 @@ class ReleaseTests(unittest.TestCase):
                 handler.redirect_request(request, None, 302, "", {}, url)
         with self.assertRaisesRegex(updates.UpdateError, "network"):
             updates._ReleaseRedirect(False).redirect_request(request, None, 302, "", {}, target)
+
+    def test_github_requests_are_anonymous(self):
+        for url, asset in ((updates._LATEST_RELEASE, False),
+                           (updates._RELEASE_DOWNLOAD + "/v0.4.10/package", True)):
+            with self.subTest(asset=asset), patch.dict(os.environ, {"GH_TOKEN": "unused_test_token"}), \
+                    patch.object(updates, "build_opener") as opener:
+                updates._open_github(url, asset=asset)
+                request = opener.return_value.open.call_args.args[0]
+                self.assertEqual(request.full_url, url)
+                self.assertIsNone(request.get_header("Authorization"))
+                self.assertEqual(request.get_header("Accept"),
+                                 "application/octet-stream" if asset else "application/vnd.github+json")
+
+    def test_rate_limits_are_reported_separately_from_missing_releases(self):
+        for status, fields, expected in ((429, {}, "rate_limited"),
+                                         (403, {"X-RateLimit-Remaining": "0"}, "rate_limited"),
+                                         (403, {"Retry-After": "60"}, "rate_limited"),
+                                         (403, {}, "forbidden"), (404, {}, "not_found")):
+            headers = Message()
+            for name, value in fields.items():
+                headers[name] = value
+            failure = HTTPError(updates._LATEST_RELEASE, status, "", headers, io.BytesIO())
+            with self.subTest(status=status, fields=fields), patch.object(updates, "build_opener") as opener:
+                opener.return_value.open.side_effect = failure
+                with self.assertRaisesRegex(updates.UpdateError, expected):
+                    updates.check_update()
 
 
 class InstallerTests(unittest.TestCase):
@@ -96,11 +121,11 @@ class InstallerTests(unittest.TestCase):
         unrelated.mkdir()
         with patch.object(updates.tempfile, "mkdtemp", return_value=str(device)), \
                 patch.object(updates.tempfile, "gettempdir", return_value=self.temporary.name), \
-                patch.object(updates, "_open_api", return_value=io.BytesIO(_PACKAGE_CONTENT)) as api:
-            path = updates.download_update(update, _CREDENTIAL)
+                patch.object(updates, "_open_github", return_value=io.BytesIO(_PACKAGE_CONTENT)) as api:
+            path = updates.download_update(update)
             self.assertEqual(path.read_bytes(), _PACKAGE_CONTENT)
             self.assertEqual(updates.install_command(update, path), (str(path), "--skip-vjoy"))
-            api.assert_called_once_with("/assets/123", _CREDENTIAL, asset=True)
+            api.assert_called_once_with(f"{updates._RELEASE_DOWNLOAD}/{update.tag}/{update.name}", asset=True)
             updates.discard_update(unrelated / update.name)
             updates.discard_update(path)
             self.assertFalse(device.exists())
@@ -113,9 +138,9 @@ class InstallerTests(unittest.TestCase):
                 folder = self.directory / "downloads"
                 folder.mkdir()
                 with patch.object(updates.tempfile, "mkdtemp", return_value=str(folder)), \
-                        patch.object(updates, "_open_api", return_value=io.BytesIO(contents)):
+                        patch.object(updates, "_open_github", return_value=io.BytesIO(contents)):
                     with self.assertRaisesRegex(updates.UpdateError, "download_failed"):
-                        updates.download_update(update, _CREDENTIAL)
+                        updates.download_update(update)
                 self.assertFalse(folder.exists())
 
     def test_linux_package_manager_arguments_require_gui_authorization(self):

@@ -1,4 +1,4 @@
-"""Find and install release assets from the private GitHub repository."""
+"""Find and install release assets from the public GitHub repository."""
 
 import base64
 from dataclasses import dataclass
@@ -22,7 +22,8 @@ from . import VERSION
 
 
 REPOSITORY = "Tolpo/black-adders-profiler"
-_API = f"https://api.github.com/repos/{REPOSITORY}/releases"
+_LATEST_RELEASE = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
+_RELEASE_DOWNLOAD = f"https://github.com/{REPOSITORY}/releases/download"
 _PACKAGE = "black-adders-profiler"
 _ROOT = Path(__file__).resolve().parents[1]
 _REMOTE_ASSET_HOSTS = {"release-assets.githubusercontent.com", "objects.githubusercontent.com",
@@ -31,7 +32,6 @@ _MAX_METADATA_SIZE = 4 * 1024 * 1024
 _MAX_ASSET_SIZE = 256 * 1024 * 1024
 _READ_SIZE = 128 * 1024
 _VERSION_PATTERN = re.compile(r"v?([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})")
-_TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_]{16,255}")
 _SHA256_PATTERN = re.compile(r"sha256:([a-f0-9]{64})")
 
 
@@ -45,34 +45,10 @@ class UpdateError(OSError):
 class Update:
     version: str
     kind: str
-    asset_id: int
+    tag: str
     name: str
     size: int
     sha256: str
-
-
-def _token(value):
-    if not isinstance(value, str) or not _TOKEN_PATTERN.fullmatch(value.strip()):
-        raise UpdateError("auth_required")
-    return value.strip()
-
-
-def github_cli_token():
-    """Read the current CLI credential only for an explicitly selected check."""
-    executable = shutil.which("gh")
-    if executable is None and sys.platform == "win32":
-        installed = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "GitHub CLI" / "gh.exe"
-        executable = str(installed) if installed.is_file() else None
-    if executable is None:
-        raise UpdateError("auth_required")
-    try:
-        result = subprocess.run((executable, "auth", "token", "--hostname", "github.com"),
-                                check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                stdin=subprocess.DEVNULL, text=True, timeout=8,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
-        raise UpdateError("auth_required") from None
-    return _token(result.stdout)
 
 
 class _ReleaseRedirect(HTTPRedirectHandler):
@@ -90,26 +66,26 @@ class _ReleaseRedirect(HTTPRedirectHandler):
             safe = False
         if not safe:
             raise UpdateError("network")
-        redirected = super().redirect_request(request, fp, code, message, headers, new_url)
-        if redirected is not None:
-            redirected.remove_header("Authorization")
-        return redirected
+        return super().redirect_request(request, fp, code, message, headers, new_url)
 
 
-def _open_api(path, token, *, asset=False):
-    request = Request(_API + path, headers={
+def _open_github(url, *, asset=False):
+    headers = {
         "Accept": "application/octet-stream" if asset else "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": f"BlackAddersProfiler/{VERSION}",
-    })
-    # urllib omits unredirected headers when following the signed download URL.
-    request.add_unredirected_header("Authorization", f"Bearer {_token(token)}")
+    }
+    if not asset:
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
     try:
-        return build_opener(_ReleaseRedirect(asset)).open(request, timeout=20)
+        return build_opener(_ReleaseRedirect(asset)).open(Request(url, headers=headers), timeout=20)
     except HTTPError as error:
-        code = {401: "auth_required", 403: "forbidden", 404: "not_found"}.get(error.code, "network")
+        code = {401: "forbidden", 403: "forbidden", 404: "not_found", 429: "rate_limited"}.get(error.code, "network")
+        if error.code == 403 and (error.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in error.headers):
+            code = "rate_limited"
         error.close()
         raise UpdateError(code) from None
+    except UpdateError:
+        raise
     except (OSError, HTTPException):
         raise UpdateError("network") from None
 
@@ -159,10 +135,10 @@ def _asset_name(kind, version):
     return f"{_PACKAGE}-{version}-linux.tar.gz"
 
 
-def check_update(token):
+def check_update():
     """Return the matching installer from the latest stable release, if newer."""
     try:
-        with _open_api("/latest", token) as response:
+        with _open_github(_LATEST_RELEASE) as response:
             raw = response.read(_MAX_METADATA_SIZE + 1)
     except UpdateError:
         raise
@@ -177,7 +153,8 @@ def check_update(token):
     if (not isinstance(release, dict) or release.get("draft") is not False
             or release.get("prerelease") is not False):
         raise UpdateError("invalid_release")
-    latest = _version(release.get("tag_name"))
+    tag = release.get("tag_name")
+    latest = _version(tag)
     if latest <= _version(VERSION):
         return None
     version = ".".join(map(str, latest))
@@ -190,14 +167,13 @@ def check_update(token):
     if not candidates:
         raise UpdateError("asset_missing")
     asset = candidates[0]
-    asset_id = asset.get("id")
     size = asset.get("size")
     digest = asset.get("digest")
     hashed = _SHA256_PATTERN.fullmatch(digest) if isinstance(digest, str) else None
-    if (len(candidates) != 1 or asset.get("state") != "uploaded" or type(asset_id) is not int
-            or asset_id <= 0 or type(size) is not int or not 0 < size <= _MAX_ASSET_SIZE or hashed is None):
+    if (len(candidates) != 1 or asset.get("state") != "uploaded"
+            or type(size) is not int or not 0 < size <= _MAX_ASSET_SIZE or hashed is None):
         raise UpdateError("invalid_release")
-    return Update(version, kind, asset_id, name, size, hashed.group(1))
+    return Update(version, kind, tag, name, size, hashed.group(1))
 
 
 def _transfer_checked(stream, update, destination=None):
@@ -235,13 +211,14 @@ def discard_update(path):
         shutil.rmtree(folder, ignore_errors=True)
 
 
-def download_update(update, token):
-    """Download an authenticated asset to a private temporary directory."""
+def download_update(update):
+    """Download an asset from the public release to a private temporary directory."""
     folder = None
     try:
         folder = Path(tempfile.mkdtemp(prefix=_download_prefix()))
         path = folder / update.name
-        with _open_api(f"/assets/{update.asset_id}", token, asset=True) as response, path.open("xb") as output:
+        url = f"{_RELEASE_DOWNLOAD}/{update.tag}/{update.name}"
+        with _open_github(url, asset=True) as response, path.open("xb") as output:
             _transfer_checked(response, update, output)
         return path
     except (OSError, HTTPException) as error:

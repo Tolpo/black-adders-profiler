@@ -21,6 +21,7 @@ Comment=Profile editor for the X52 Pro
 Comment[cs]=Editor profilů pro X52 Pro
 Exec=/usr/bin/black-adders-profiler
 Icon={APP}
+StartupWMClass=Blackaddersprofiler
 Terminal=false
 Categories=Game;Utility;
 """
@@ -37,13 +38,24 @@ Description: X52 Pro profile editor and input mapper
  Maps X52 Professional HOTAS buttons, hats and axis thresholds to keys.
  Routes analog axes to a virtual joystick.
 """
-POSTINST = """#!/bin/sh
+DEVICE_SETUP = """    if udevadm control --ping 2>/dev/null; then
+        udevadm control --reload-rules || true
+        if [ ! -e /sys/class/misc/uinput ] && command -v modprobe >/dev/null 2>&1; then
+            modprobe uinput || true
+        fi
+        udevadm trigger --settle --subsystem-match=misc --sysname-match=uinput || true
+        udevadm trigger --dry-run --verbose --subsystem-match=usb \\
+            --attr-match=idVendor=06a3 --attr-match=idProduct=0762 |
+        while IFS= read -r device; do
+            udevadm trigger --settle --parent-match="$device" \\
+                --sysname-match="${device##*/}" --sysname-match='event[0-9]*' || true
+        done
+    fi
+"""
+POSTINST = f"""#!/bin/sh
 set -e
 if [ "$1" = configure ]; then
-    if command -v modprobe >/dev/null 2>&1; then modprobe uinput || true; fi
-    udevadm control --reload-rules || true
-    udevadm trigger --subsystem-match=misc --sysname-match=uinput || true
-fi
+{DEVICE_SETUP}fi
 """
 POSTRM = """#!/bin/sh
 set -e

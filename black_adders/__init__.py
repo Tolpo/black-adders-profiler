@@ -1,2 +1,2 @@
 APP_NAME = "Black Adders Profiler"
-VERSION = "0.4.6"
+VERSION = "0.4.8"

@@ -44,6 +44,27 @@ class AutostartTests(unittest.TestCase):
             autostart.set_enabled(False)
             self.assertEqual(entry.read_text(encoding="utf-8"), original)
 
+    def test_linux_manages_a_launcher_copied_by_kde_autostart(self):
+        with TemporaryDirectory() as directory, patch.dict("os.environ", {"XDG_CONFIG_HOME": directory}), \
+                patch.object(autostart.sys, "platform", "linux"), \
+                patch.object(autostart, "_LAUNCH", autostart._SYSTEM_LAUNCH):
+            entry = Path(directory) / "autostart" / "black-adders-profiler.desktop"
+            entry.parent.mkdir()
+            launcher = ("[Desktop Entry]\nType=Application\nName=Black Adders Profiler\n"
+                        "Exec=/usr/bin/black-adders-profiler\n")
+            entry.write_text(launcher + "[Desktop Action Example]\nHidden=true\nExec=example\n",
+                             encoding="utf-8")
+            self.assertTrue(autostart.is_enabled())
+            autostart.set_enabled(False)
+            self.assertFalse(entry.exists())
+
+            entry.write_text(launcher + "Hidden=true\n", encoding="utf-8")
+            self.assertFalse(autostart.is_enabled())
+            autostart.set_enabled(True)
+            self.assertTrue(autostart.is_enabled())
+            self.assertIn('Exec="/usr/bin/black-adders-profiler" --autostart\n',
+                          entry.read_text(encoding="utf-8"))
+
     def test_windows_keeps_its_named_startup_entry_and_reflects_task_manager_approval(self):
         registry = Mock()
         registry.REG_SZ = 1
