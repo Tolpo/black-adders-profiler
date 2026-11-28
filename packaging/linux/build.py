@@ -17,7 +17,8 @@ PACKAGING = Path(__file__).parent
 DESKTOP = f"""[Desktop Entry]
 Type=Application
 Name=Black Adders Profiler
-Comment=Editor profilů pro X52 Pro
+Comment=Profile editor for the X52 Pro
+Comment[cs]=Editor profilů pro X52 Pro
 Exec=/usr/bin/black-adders-profiler
 Icon={APP}
 Terminal=false
@@ -31,7 +32,7 @@ Maintainer: Black Adders Profiler
 Section: utils
 Priority: optional
 Depends: python3 (>= 3.10), python3-tk, udev
-Recommends: python3-gi, gir1.2-ayatanaappindicator3-0.1
+Recommends: python3-gi, gir1.2-ayatanaappindicator3-0.1, pkexec
 Description: X52 Pro profile editor and input mapper
  Maps X52 Professional HOTAS buttons, hats and axis thresholds to keys.
  Routes analog axes to a virtual joystick.

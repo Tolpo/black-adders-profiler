@@ -4,14 +4,15 @@ import tkinter as tk
 from time import monotonic_ns
 from tkinter import messagebox, ttk
 
+from .i18n import tr
 from .key_capture import _key_name, capture_keys
 from .keys import KEYS
 from .macro_recording import MacroRecording
 from .profile import KeyMacro, KeyStep, MAX_MACRO_STEPS, MAX_STEP_DELAY
 
 
-_PHASES = {"press": "Stisk", "repeat": "Držení", "release": "Puštění"}
-_ACTIONS = ("Stisknout", "Uvolnit")
+def _action_label(pressed):
+    return tr("Stisknout", "Press") if pressed else tr("Uvolnit", "Release")
 
 
 def _show_dialog(window, parent, focus, *, escape_closes=True):
@@ -46,7 +47,8 @@ def _show_dialog(window, parent, focus, *, escape_closes=True):
 def _edit_step(parent, step, on_accept):
     window = tk.Toplevel(parent)
     window.withdraw()
-    window.title("Krok makra")
+    title = tr("Krok makra", "Macro step")
+    window.title(title)
     window.transient(parent)
     window.resizable(False, False)
     body = ttk.Frame(window, padding=16)
@@ -54,16 +56,18 @@ def _edit_step(parent, step, on_accept):
 
     key = tk.StringVar(window, value=step.key if step is not None else "")
     delay = tk.StringVar(window, value=str(step.delay_ms if step is not None else 0))
-    action = tk.StringVar(window, value=_ACTIONS[0 if step is None or step.pressed else 1])
-    ttk.Label(body, text="Klávesa").grid(row=0, column=0, sticky="w", pady=(0, 4))
+    choices = (_action_label(True), _action_label(False))
+    action = tk.StringVar(window, value=choices[0 if step is None or step.pressed else 1])
+    ttk.Label(body, text=tr("Klávesa", "Key")).grid(row=0, column=0, sticky="w", pady=(0, 4))
     key_picker = ttk.Combobox(body, state="readonly", textvariable=key, values=tuple(KEYS), width=17)
     key_picker.grid(row=1, column=0, sticky="ew", padx=(0, 8), pady=(0, 12))
-    ttk.Button(body, text="Zachytit klávesu",
+    ttk.Button(body, text=tr("Zachytit klávesu", "Capture key"),
                command=lambda: capture_keys(window, lambda keys: key.set(keys[0]), single=True)).grid(
                    row=1, column=1, sticky="w", pady=(0, 12))
-    ttk.Label(body, text="Akce").grid(row=2, column=0, sticky="w", pady=(0, 4))
-    ttk.Label(body, text="Prodleva před krokem (ms)").grid(row=2, column=1, sticky="w", pady=(0, 4))
-    ttk.Combobox(body, state="readonly", textvariable=action, values=_ACTIONS, width=17).grid(
+    ttk.Label(body, text=tr("Akce", "Action")).grid(row=2, column=0, sticky="w", pady=(0, 4))
+    ttk.Label(body, text=tr("Prodleva před krokem (ms)", "Delay before step (ms)")).grid(
+        row=2, column=1, sticky="w", pady=(0, 4))
+    ttk.Combobox(body, state="readonly", textvariable=action, values=choices, width=17).grid(
         row=3, column=0, sticky="ew", padx=(0, 8), pady=(0, 14))
     ttk.Spinbox(body, from_=0, to=MAX_STEP_DELAY, textvariable=delay, width=10).grid(
         row=3, column=1, sticky="w", pady=(0, 14))
@@ -74,24 +78,26 @@ def _edit_step(parent, step, on_accept):
         except ValueError:
             delay_ms = -1
         if key.get() not in KEYS or not 0 <= delay_ms <= MAX_STEP_DELAY:
-            messagebox.showerror("Krok makra", f"Vyber klávesu a zadej celou prodlevu od 0 do {MAX_STEP_DELAY} ms.",
-                                 parent=window)
+            message = tr("Vyber klávesu a zadej celou prodlevu od 0 do {limit} ms.",
+                         "Select a key and enter a whole-number delay from 0 to {limit} ms.")
+            messagebox.showerror(title, message.format(limit=MAX_STEP_DELAY), parent=window)
             return
-        updated = KeyStep(delay_ms, key.get(), action.get() == _ACTIONS[0])
+        updated = KeyStep(delay_ms, key.get(), action.get() == choices[0])
         close()
         on_accept(updated)
 
     buttons = ttk.Frame(body)
     buttons.grid(row=4, column=0, columnspan=2, sticky="e")
-    ttk.Button(buttons, text="Potvrdit krok", command=accept, style="Accent.TButton").pack(side="right")
-    ttk.Button(buttons, text="Zrušit", command=lambda: close()).pack(side="right", padx=(0, 8))
+    ttk.Button(buttons, text=tr("Potvrdit krok", "Confirm step"), command=accept,
+               style="Accent.TButton").pack(side="right")
+    ttk.Button(buttons, text=tr("Zrušit", "Cancel"), command=lambda: close()).pack(side="right", padx=(0, 8))
     close = _show_dialog(window, parent, key_picker)
 
 
 def _record_steps(parent, phase, limit, on_accept):
     window = tk.Toplevel(parent)
     window.withdraw()
-    window.title("Nahrát makro")
+    window.title(tr("Nahrát makro", "Record macro"))
     window.transient(parent)
     window.resizable(False, False)
     system = window.tk.call("tk", "windowingsystem")
@@ -103,11 +109,13 @@ def _record_steps(parent, phase, limit, on_accept):
 
     body = ttk.Frame(window, padding=16)
     body.pack(fill="both", expand=True)
-    ttk.Label(body, text=f"Fáze {phase} · Přidání na konec").pack(anchor="w")
-    status = ttk.Label(body, text="Stiskni a pusť klávesy. Záznam ukonči tlačítkem Zastavit.",
+    title = tr("Fáze {phase} · Přidání na konec", "{phase} phase · Append steps")
+    ttk.Label(body, text=title.format(phase=phase)).pack(anchor="w")
+    status = ttk.Label(body, text=tr("Stiskni a pusť klávesy. Záznam ukonči tlačítkem Zastavit.",
+                                    "Press and release the keys. Click Stop when finished."),
                        width=55, wraplength=385)
     status.pack(fill="x", pady=(6, 8))
-    count = ttk.Label(body, text="Zachyceno 0 kroků")
+    count = ttk.Label(body)
     count.pack(anchor="w", pady=(0, 12))
 
     def flush_release():
@@ -121,19 +129,23 @@ def _record_steps(parent, phase, limit, on_accept):
             pending = None
 
     def update_count():
-        count.configure(text=f"Zachyceno {len(recording.steps)} kroků")
+        steps = len(recording.steps)
+        count.configure(text=tr("Počet zachycených kroků · {steps}", "Steps recorded · {steps}").format(steps=steps))
 
-    def stop(reason="Nahrávání zastaveno. Kroky můžeš přidat do vybrané fáze."):
+    update_count()
+
+    def stop(reason=None):
         nonlocal recorded
         if recorded is not None:
             return
         flush_release()
         had_held_keys = bool(recording.held)
         recorded = recording.finish(monotonic_ns() // 1_000_000)
-        message = recording.error or reason
+        message = recording.error or reason or tr("Nahrávání zastaveno. Kroky můžeš přidat do vybrané fáze.",
+                                                 "Recording stopped. You can add the steps to the selected phase.")
         if had_held_keys:
-            message += " Na konci je uvolnění držených kláves."
-        status.configure(text=message if recorded else "Záznam je prázdný.")
+            message += tr(" Na konci je uvolnění držených kláves.", " Releases for held keys were added at the end.")
+        status.configure(text=message if recorded else tr("Záznam je prázdný.", "The recording is empty."))
         update_count()
         window.unbind("<KeyPress>")
         window.unbind("<KeyRelease>")
@@ -164,7 +176,8 @@ def _record_steps(parent, phase, limit, on_accept):
             flush_release()
         key = _key_name(event.keysym, event.keycode, event.state, system)
         if key is None:
-            status.configure(text="Nepodporovaná klávesa. Nahrávání pokračuje.")
+            status.configure(text=tr("Nepodporovaná klávesa. Nahrávání pokračuje.",
+                                     "Unsupported key. Recording continues."))
         elif not recording.error:
             recording.press(key, event.keycode, monotonic_ns() // 1_000_000)
         if recording.error:
@@ -189,7 +202,7 @@ def _record_steps(parent, phase, limit, on_accept):
         focus_timer = None
         focus = window.focus_displayof()
         if focus is None or focus.winfo_toplevel() != window:
-            stop("Nahrávání skončilo po ztrátě fokusu.")
+            stop(tr("Nahrávání skončilo po ztrátě fokusu.", "Recording stopped when the window lost focus."))
 
     def focus_lost(_event):
         nonlocal focus_timer
@@ -208,11 +221,12 @@ def _record_steps(parent, phase, limit, on_accept):
 
     buttons = ttk.Frame(body)
     buttons.pack(fill="x")
-    stop_button = ttk.Button(buttons, text="Zastavit", command=stop)
+    stop_button = ttk.Button(buttons, text=tr("Zastavit", "Stop"), command=stop)
     stop_button.pack(side="left")
-    accept_button = ttk.Button(buttons, text="Přidat kroky", style="Accent.TButton", command=accept, state="disabled")
+    accept_button = ttk.Button(buttons, text=tr("Přidat kroky", "Add steps"), style="Accent.TButton",
+                               command=accept, state="disabled")
     accept_button.pack(side="right")
-    cancel_button = ttk.Button(buttons, text="Zrušit", command=lambda: close())
+    cancel_button = ttk.Button(buttons, text=tr("Zrušit", "Cancel"), command=lambda: close())
     cancel_button.pack(side="right", padx=(0, 8))
     window.bind("<KeyPress>", pressed)
     window.bind("<KeyRelease>", released)
@@ -224,10 +238,12 @@ def _record_steps(parent, phase, limit, on_accept):
 class _MacroEditor:
     def __init__(self, parent, macro, on_accept):
         initial = macro if macro is not None else KeyMacro()
-        self.steps = {phase: list(getattr(initial, phase)) for phase in _PHASES}
+        self.phases = {"press": tr("Stisk", "Press"), "repeat": tr("Držení", "Hold"),
+                       "release": tr("Puštění", "Release")}
+        self.steps = {phase: list(getattr(initial, phase)) for phase in self.phases}
         self.window = window = tk.Toplevel(parent)
         window.withdraw()
-        window.title("Časované klávesy")
+        window.title(tr("Časované klávesy", "Timed keystrokes"))
         window.transient(parent)
         window.minsize(570, 390)
         self.on_accept = on_accept
@@ -239,7 +255,7 @@ class _MacroEditor:
         phases = ttk.Frame(body)
         phases.pack(fill="x", pady=(0, 8))
         self.phase_buttons = {}
-        for phase, caption in _PHASES.items():
+        for phase, caption in self.phases.items():
             button = ttk.Radiobutton(phases, text=caption, variable=self.phase, value=phase, command=self.refresh)
             button.pack(side="left", padx=(0, 16))
             self.phase_buttons[phase] = button
@@ -252,8 +268,8 @@ class _MacroEditor:
         self.tree.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self.tree.pack(side="left", fill="both", expand=True)
-        for column, title, width, elastic in zip(columns, ("Krok", "Prodleva (ms)", "Klávesa", "Akce"),
-                                                  (58, 130, 150, 173), (False, False, True, True)):
+        titles = (tr("Krok", "Step"), tr("Prodleva (ms)", "Delay (ms)"), tr("Klávesa", "Key"), tr("Akce", "Action"))
+        for column, title, width, elastic in zip(columns, titles, (58, 130, 150, 173), (False, False, True, True)):
             self.tree.heading(column, text=title)
             self.tree.column(column, width=width, minwidth=width // 2, stretch=elastic)
         self.tree.bind("<<TreeviewSelect>>", self.update_actions)
@@ -261,23 +277,26 @@ class _MacroEditor:
 
         actions = ttk.Frame(body)
         actions.pack(fill="x", pady=(8, 10))
-        self.record = ttk.Button(actions, text="Nahrát makro", command=self.record_steps)
-        self.add = ttk.Button(actions, text="Přidat krok", command=self.add_step)
-        self.edit = ttk.Button(actions, text="Upravit krok", command=self.edit_step)
-        self.remove = ttk.Button(actions, text="Odebrat", command=self.remove_step)
-        self.up = ttk.Button(actions, text="Nahoru", command=lambda: self.move_step(-1))
-        self.down = ttk.Button(actions, text="Dolů", command=lambda: self.move_step(1))
+        self.record = ttk.Button(actions, text=tr("Nahrát makro", "Record macro"), command=self.record_steps)
+        self.add = ttk.Button(actions, text=tr("Přidat krok", "Add step"), command=self.add_step)
+        self.edit = ttk.Button(actions, text=tr("Upravit krok", "Edit step"), command=self.edit_step)
+        self.remove = ttk.Button(actions, text=tr("Odebrat", "Remove"), command=self.remove_step)
+        self.up = ttk.Button(actions, text=tr("Nahoru", "Up"), command=lambda: self.move_step(-1))
+        self.down = ttk.Button(actions, text=tr("Dolů", "Down"), command=lambda: self.move_step(1))
         for button in (self.record, self.add, self.edit, self.remove, self.up, self.down):
             button.pack(side="left", padx=(0, 5))
 
-        ttk.Label(body, text="Fáze Držení se opakuje, dokud držíš tlačítko.").pack(anchor="w", pady=(0, 5))
-        ttk.Checkbutton(body, text="Dokončit fázi Stisk po puštění tlačítka",
+        ttk.Label(body, text=tr("Fáze Držení se opakuje, dokud držíš tlačítko.",
+                               "The Hold phase repeats while the button is held.")).pack(anchor="w", pady=(0, 5))
+        ttk.Checkbutton(body, text=tr("Dokončit fázi Stisk po puštění tlačítka",
+                                     "Finish the Press phase after releasing the button"),
                         variable=self.finish_press).pack(anchor="w", pady=(0, 14))
         footer = ttk.Frame(body)
         footer.pack(fill="x")
-        self.accept_button = ttk.Button(footer, text="Použít makro", style="Accent.TButton", command=self.accept)
+        self.accept_button = ttk.Button(footer, text=tr("Použít makro", "Apply macro"), style="Accent.TButton",
+                                        command=self.accept)
         self.accept_button.pack(side="right")
-        ttk.Button(footer, text="Zrušit", command=lambda: self.close()).pack(side="right", padx=(0, 8))
+        ttk.Button(footer, text=tr("Zrušit", "Cancel"), command=lambda: self.close()).pack(side="right", padx=(0, 8))
         self.refresh()
         self.close = _show_dialog(window, parent, self.add)
 
@@ -285,13 +304,13 @@ class _MacroEditor:
         self.tree.delete(*self.tree.get_children())
         for index, step in enumerate(self.steps[self.phase.get()]):
             self.tree.insert("", "end", iid=str(index),
-                             values=(index + 1, step.delay_ms, step.key, _ACTIONS[0 if step.pressed else 1]))
+                             values=(index + 1, step.delay_ms, step.key, _action_label(step.pressed)))
         if selected is not None:
             row = str(selected)
             self.tree.selection_set(row)
             self.tree.focus(row)
             self.tree.see(row)
-        for phase, title in _PHASES.items():
+        for phase, title in self.phases.items():
             self.phase_buttons[phase].configure(text=f"{title} ({len(self.steps[phase])})")
         self.update_actions()
 
@@ -321,7 +340,7 @@ class _MacroEditor:
             steps.extend(recorded)
             self.refresh(insertion)
 
-        _record_steps(self.window, _PHASES[phase], MAX_MACRO_STEPS - insertion, accept)
+        _record_steps(self.window, self.phases[phase], MAX_MACRO_STEPS - insertion, accept)
 
     def add_step(self):
         steps = self.steps[self.phase.get()]
@@ -369,7 +388,7 @@ class _MacroEditor:
             self.refresh(target)
 
     def accept(self):
-        macro = KeyMacro(*(tuple(self.steps[phase]) for phase in _PHASES),
+        macro = KeyMacro(*(tuple(self.steps[phase]) for phase in self.phases),
                          finish_press_on_release=self.finish_press.get())
         self.close()
         self.on_accept(macro)

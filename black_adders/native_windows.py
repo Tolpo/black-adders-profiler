@@ -7,12 +7,14 @@ from ctypes import wintypes as w
 import json
 import os
 from pathlib import Path
+from subprocess import list2cmdline
 import tempfile
 from contextlib import contextmanager
 from time import sleep
 from uuid import UUID
 import winreg
 
+from .i18n import tr
 from .windows import _Guid, _api
 
 
@@ -114,7 +116,7 @@ def _write_layout(layout):
 def _json_default(value):
     if isinstance(value, bytes):
         return {"hex": value.hex()}
-    raise TypeError("Neznámý formát hodnoty registru.")
+    raise TypeError(tr("Neznámý formát hodnoty registru.", "Unknown registry value format."))
 
 
 def _json_object(value):
@@ -154,7 +156,8 @@ def _load_backup(path):
             for slot in slots
         )
     except (KeyError, TypeError, ValueError) as error:
-        raise OSError("Záloha původního mapování os X52 Pro je neplatná.") from error
+        raise OSError(tr("Záloha původního mapování os X52 Pro je neplatná.",
+                         "The original X52 Pro axis mapping backup is invalid.")) from error
 
 
 @contextmanager
@@ -169,7 +172,8 @@ def _layout_lock():
         raise c.WinError(c.get_last_error())
     try:
         if wait(mutex, 3000) not in (0, 0x80):  # WAIT_OBJECT_0 or WAIT_ABANDONED
-            raise OSError("Mapování os X52 Pro právě mění jiná instance aplikace.")
+            raise OSError(tr("Mapování os X52 Pro právě mění jiná instance aplikace.",
+                             "Another instance of the app is changing the X52 Pro axis mapping."))
         try:
             yield
         finally:
@@ -183,7 +187,8 @@ def _check_unchanged(before, current):
     for original, active, supplied in zip(before[1], current[1], _TARGET):
         if any(value not in (initial, installed) for initial, value, installed in
                zip(original or empty, active or empty, supplied)):
-            raise OSError("Mapování os se po vytvoření zálohy změnilo. Záloha zůstala zachována.")
+            raise OSError(tr("Mapování os se po vytvoření zálohy změnilo. Záloha zůstala zachována.",
+                             "The axis mapping changed after the backup was created. The backup was kept."))
 
 
 def _replace_layout(before, after):
@@ -194,12 +199,14 @@ def _replace_layout(before, after):
             actual not in (None, (None, None)) if expected is None else actual != expected
             for actual, expected in zip(slots, after[1])
         )):
-            raise OSError("Nové mapování os X52 Pro nelze ověřit.")
+            raise OSError(tr("Nové mapování os X52 Pro nelze ověřit.",
+                             "Could not verify the new X52 Pro axis mapping."))
     except (OSError, TypeError, ValueError, OverflowError) as error:
         _write_layout(before)
         if isinstance(error, OSError):
             raise
-        raise OSError("Mapování obsahuje neplatnou hodnotu registru.") from error
+        raise OSError(tr("Mapování obsahuje neplatnou hodnotu registru.",
+                         "The axis mapping contains an invalid registry value.")) from error
 
 
 def install_native_mapping(backup_path):
@@ -274,7 +281,8 @@ def _mouse_device():
                 continue
             status, problem = w.DWORD(), w.DWORD()
             if get_status(c.byref(status), c.byref(problem), info.devinst, 0) != 0:
-                raise OSError("Nelze zjistit stav myšího zařízení Saitek.")
+                raise OSError(tr("Nelze zjistit stav myšího zařízení Saitek.",
+                                 "Could not determine the state of the Saitek mouse device."))
             if status.value & 8:  # DN_STARTED
                 state = "enabled"
             elif status.value & 0x400 and problem.value == 22:  # DN_HAS_PROBLEM, CM_PROB_DISABLED
@@ -286,7 +294,8 @@ def _mouse_device():
         close(devices)
 
     if len(matches) > 1:
-        raise OSError("Windows hlásí víc myších zařízení Saitek. Nelze bezpečně vybrat jedno.")
+        raise OSError(tr("Windows hlásí víc myších zařízení Saitek. Nelze bezpečně vybrat jedno.",
+                         "Windows reports multiple Saitek mouse devices. Could not identify the correct one."))
     return matches[0] if matches else None
 
 
@@ -306,51 +315,47 @@ class _ShellExecuteInfo(c.Structure):
     ]
 
 
-def _change_mouse_device(identifier, enabled):
-    if any(character in identifier for character in ('"', '\r', '\n')):
-        raise OSError("Neplatný identifikátor myšího zařízení Saitek.")
+def windows_system_directory():
+    kernel = c.WinDLL("kernel32", use_last_error=True)
+    get_dir = _api(kernel, "GetSystemDirectoryW", w.UINT, w.LPWSTR, w.UINT)
+    directory = c.create_unicode_buffer(32768)
+    if not 0 < get_dir(directory, len(directory)) < len(directory):
+        raise OSError(tr("Nelze najít systémovou složku Windows.", "The Windows system directory was not found."))
+    return Path(directory.value)
+
+
+def run_elevated(executable, arguments=(), *, show=True, timeout=None):
+    """Launch a known executable through UAC and return its exit code."""
     shell = c.WinDLL("shell32", use_last_error=True)
     kernel = c.WinDLL("kernel32", use_last_error=True)
     ole = c.WinDLL("ole32")
     execute = _api(shell, "ShellExecuteExW", w.BOOL, c.POINTER(_ShellExecuteInfo))
-    get_dir = _api(kernel, "GetSystemDirectoryW", w.UINT, w.LPWSTR, w.UINT)
     wait = _api(kernel, "WaitForSingleObject", w.DWORD, w.HANDLE, w.DWORD)
     get_code = _api(kernel, "GetExitCodeProcess", w.BOOL, w.HANDLE, c.POINTER(w.DWORD))
     close = _api(kernel, "CloseHandle", w.BOOL, w.HANDLE)
     initialize = _api(ole, "CoInitializeEx", w.LONG, c.c_void_p, w.DWORD)
     uninitialize = _api(ole, "CoUninitialize", None)
 
-    directory = c.create_unicode_buffer(32768)
-    size = get_dir(directory, len(directory))
-    if not 0 < size < len(directory):
-        raise OSError("Nelze najít systémový nástroj PnPUtil.")
-    arguments = f'/{"enable" if enabled else "disable"}-device "{identifier}"'
     info = _ShellExecuteInfo(
         cbSize=c.sizeof(_ShellExecuteInfo), fMask=0x40 | 0x100, lpVerb="runas",
-        lpFile=str(Path(directory.value) / "pnputil.exe"), lpParameters=arguments, nShow=0,
+        lpFile=str(executable), lpParameters=list2cmdline(arguments) if arguments else None, nShow=1 if show else 0,
     )  # SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC; UAC remains visible.
     com_initialized = initialize(None, 2 | 4) >= 0
     try:
         if not execute(c.byref(info)):
-            error = c.get_last_error()
-            if error == 1223:
-                raise OSError("Změna myšího zařízení Saitek byla zrušena.")
-            raise c.WinError(error)
+            raise c.WinError(c.get_last_error())
         if not info.hProcess:
-            raise OSError("Nelze ověřit dokončení změny myšího zařízení Saitek.")
+            raise OSError(tr("Nelze ověřit dokončení systémové operace.", "Could not verify the system operation."))
         try:
-            result = wait(info.hProcess, 30_000)
+            result = wait(info.hProcess, 0xFFFFFFFF if timeout is None else timeout)
             if result == 258:  # WAIT_TIMEOUT
-                raise OSError("Windows zatím nedokončil změnu emulované myši Saitek. Zkontroluj stav zařízení.")
+                raise TimeoutError(tr("Systémová operace zatím neskončila.", "The system operation has not finished."))
             if result != 0:
                 raise c.WinError(c.get_last_error())
             code = w.DWORD()
             if not get_code(info.hProcess, c.byref(code)):
                 raise c.WinError(c.get_last_error())
-            if code.value == 3010:  # ERROR_SUCCESS_REBOOT_REQUIRED
-                raise OSError("Windows vyžaduje restart k dokončení změny myšího zařízení Saitek.")
-            if code.value:
-                raise OSError(f"Windows zařízení Saitek nezměnil (PnPUtil {code.value}).")
+            return code.value
         finally:
             close(info.hProcess)
     finally:
@@ -358,14 +363,37 @@ def _change_mouse_device(identifier, enabled):
             uninitialize()
 
 
+def _change_mouse_device(identifier, enabled):
+    if any(character in identifier for character in ('"', '\r', '\n')):
+        raise OSError(tr("Neplatný identifikátor myšího zařízení Saitek.", "Invalid Saitek mouse device ID."))
+    arguments = ("/enable-device" if enabled else "/disable-device", identifier)
+    try:
+        code = run_elevated(windows_system_directory() / "pnputil.exe", arguments, show=False, timeout=30_000)
+    except TimeoutError as error:
+        raise OSError(tr("Windows zatím nedokončil změnu emulované myši Saitek. Zkontroluj stav zařízení.",
+                         "Windows is still changing the emulated Saitek mouse. Check the device status.")) from error
+    except OSError as error:
+        if getattr(error, "winerror", None) == 1223:
+            raise OSError(tr("Změna myšího zařízení Saitek byla zrušena.",
+                             "The change to the Saitek mouse device was canceled.")) from error
+        raise
+    if code == 3010:  # ERROR_SUCCESS_REBOOT_REQUIRED
+        raise OSError(tr("Windows vyžaduje restart k dokončení změny myšího zařízení Saitek.",
+                         "Restart Windows to complete the change to the Saitek mouse device."))
+    if code:
+        raise OSError(tr("Windows zařízení Saitek nezměnil (PnPUtil {code}).",
+                         "Windows could not change the Saitek device (PnPUtil {code}).").format(code=code))
+
+
 def set_x52_mouse_enabled(enabled):
     """Toggle the one identified Saitek pointer device through normal Windows UAC."""
     if type(enabled) is not bool:
-        raise TypeError("Stav myši musí být ano nebo ne.")
+        raise TypeError(tr("Stav myši musí být ano nebo ne.", "The mouse state must be enabled or disabled."))
     device = _mouse_device()
     desired = "enabled" if enabled else "disabled"
     if device is None or device[1] == "unavailable":
-        raise OSError("Samostatné myší zařízení Saitek nebylo nalezeno v použitelném stavu.")
+        raise OSError(tr("Samostatné myší zařízení Saitek nebylo nalezeno v použitelném stavu.",
+                         "The separate Saitek mouse device is unavailable."))
     identifier, state = device
     if state == desired:
         return False
@@ -375,4 +403,5 @@ def set_x52_mouse_enabled(enabled):
         if updated and updated[0].casefold() == identifier.casefold() and updated[1] == desired:
             return True
         sleep(0.2)
-    raise OSError("Změnu stavu myšího zařízení Saitek nelze ověřit.")
+    raise OSError(tr("Změnu stavu myšího zařízení Saitek nelze ověřit.",
+                     "Could not verify the new state of the Saitek mouse device."))

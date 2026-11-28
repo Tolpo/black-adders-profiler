@@ -1,36 +1,42 @@
 # Black Adders Profiler
 
-Desktopová aplikace pro Logitech a Saitek **X52 Professional H.O.T.A.S.** Na Windows i Linuxu přiřazuje klávesy a kombinace k tlačítkům, kloboučkům a vychýlení os. Vstupní osu lze také směrovat na virtuální joystick. Profily můžeš upravovat i s odpojeným joystickem.
+Black Adders Profiler is a desktop app for the Logitech and Saitek **X52 Professional H.O.T.A.S.** It maps buttons, hat switches, and axis movements to keystrokes and shortcuts on Windows and Linux. You can also route an input axis to a virtual joystick and edit profiles while the joystick is disconnected.
 
-## Instalace
+## Installation
 
-### Windows 10 a 11 (x64)
+Download the package for your system from [GitHub Releases](https://github.com/Tolpo/black-adders-profiler/releases). The examples below use version 0.4.6. Use the filename that matches your download.
 
-Spusť `BlackAddersProfiler-0.4.4-Windows-x64-Setup.exe`. V instalátoru můžeš vybrat složku aplikace a zástupce na ploše i v nabídce Start. Při aktualizaci instalátor předvyplní dosavadní umístění. Balíček obsahuje Python, Tk a podepsaný instalátor vJoy. Pro nativní osy můžeš nabídku instalace vJoy přeskočit. Instalaci vJoy potvrzuje správce Windows.
+### Windows 10 and 11 (x64)
 
-### Debian a Ubuntu
+Run `BlackAddersProfiler-0.4.6-Windows-x64-Setup.exe`. You can choose the installation folder and whether to create desktop and Start menu shortcuts. When you update, the installer defaults to your existing installation folder. The package includes Python, Tk, and a signed vJoy installer. If you use native axes, you can skip vJoy. Installing vJoy requires Windows administrator approval.
 
-Ve složce se staženým balíčkem spusť následující příkaz. Balíček vyžaduje Python 3.10 nebo novější.
+Open **Axes and devices → X52 Pro driver…** to download and run the official Logitech package for Windows x64. Black Adders Profiler verifies the download and its digital signature before opening the installer, which includes the driver, DirectOutput for the display, and the original Logitech Profiler. [Logitech X52 Pro download](https://support.logi.com/hc/en-us/articles/360025130594-X52-Professional-Space-Flight-H-O-T-A-S-Software)
 
-```sh
-sudo apt install ./black-adders-profiler_0.4.4_all.deb
-```
+In the same dialog, use **Disable at sign-in** to stop the original Logitech Profiler from starting with Windows. The driver and DirectOutput remain available. An entry shared by all users requires administrator approval. **Enable at sign-in** reverses the change.
 
-Potom znovu připoj joystick a otevři **Black Adders Profiler** z nabídky aplikací. Balíček nastaví pravidla udev pro přístup přihlášeného uživatele k X52 Pro a k virtuální klávesnici a joysticku. Aplikace běží pod běžným účtem. Odinstalovat ji můžeš příkazem `sudo apt remove black-adders-profiler`.
+### Debian and Ubuntu
 
-### CachyOS a Arch Linux
-
-Ve složce se staženým balíčkem spusť následující příkaz. [Dokumentace pacman](https://man.archlinux.org/man/pacman.8)
+Run the following command in the folder containing the downloaded package. The package requires Python 3.10 or later.
 
 ```sh
-sudo pacman -U ./black-adders-profiler-0.4.4-1-any.pkg.tar.zst
+sudo apt install ./black-adders-profiler_0.4.6_all.deb
 ```
 
-Balíček přidá aplikaci do nabídky a nainstaluje pravidla udev pro X52 Pro a `uinput`. Po instalaci připoj joystick znovu. Aplikaci odebereš pomocí `sudo pacman -R black-adders-profiler`.
+Reconnect the joystick and open **Black Adders Profiler** from the application menu. The package installs udev rules that give the signed-in user access to the X52 Pro and to the virtual keyboard and joystick. Run Profiler as a regular user. To uninstall it, run `sudo apt remove black-adders-profiler`.
 
-### Ostatní distribuce Linuxu
+### CachyOS and Arch Linux
 
-Nainstaluj Python 3.10 nebo novější s podporou Tk, rozbal `black-adders-profiler-0.4.4-linux.tar.gz` a ve vzniklé složce spusť `./install.sh`. Skript přidá aplikaci do uživatelské nabídky. Systém s udev a správou aktivních relací logind připravíš pro přístup k zařízení následujícími příkazy.
+Run the following command in the folder containing the downloaded package. [pacman documentation](https://man.archlinux.org/man/pacman.8)
+
+```sh
+sudo pacman -U ./black-adders-profiler-0.4.6-1-any.pkg.tar.zst
+```
+
+The package adds Profiler to the application menu and installs udev rules for the X52 Pro and `uinput`. Reconnect the joystick after installation. To uninstall Profiler, run `sudo pacman -R black-adders-profiler`.
+
+### Other Linux distributions
+
+Install Python 3.10 or later with Tk support, extract `black-adders-profiler-0.4.6-linux.tar.gz`, and run `./install.sh` from the extracted folder. The script adds Profiler to your application menu. Profiler uses the Linux kernel's built-in HID support. On systems that use udev and logind, run the following commands to set up device access.
 
 ```sh
 sudo install -m 0644 70-black-adders-profiler.rules /etc/udev/rules.d/
@@ -39,77 +45,87 @@ sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=misc --sysname-match=uinput
 ```
 
-Znovu připoj joystick. Pokud se modul `uinput` po restartu nenačte, zopakuj `sudo modprobe uinput`. Aplikaci odebereš příkazem `./install.sh --uninstall` ze složky s rozbaleným instalátorem. Samostatně instalované pravidlo udev spravuješ v `/etc/udev/rules.d/70-black-adders-profiler.rules`.
+Reconnect the joystick. If `uinput` does not load after a reboot, run `sudo modprobe uinput` again. To uninstall Profiler, run `./install.sh --uninstall` from the extracted folder. Manage the separately installed udev rule at `/etc/udev/rules.d/70-black-adders-profiler.rules`.
 
-## Použití
+### Updates from GitHub
 
-1. Připoj X52 Pro přes USB a zkontroluj stav vpravo nahoře. **Monitor vstupů** ukáže stisknutá tlačítka, směr POV a polohu os, které systém zpřístupňuje.
-2. Zvol **Import** pro existující profil nebo **Nový** pro vlastní konfiguraci.
-3. Vyber režim a dvakrát klikni na ovladač. S připojeným joystickem můžeš také zvolit **Zachytit ovladač** a stisknout tlačítko, použít klobouček nebo vychýlit osu. V záložce **Klávesová zkratka** klikni na **Zachytit zkratku**, stiskni například `Ctrl + Shift + F` a pusť klávesy. Kombinaci až osmi kláves můžeš také zapsat ručně s modifikátory na začátku.
-4. Zvol **Uložit** pro uložení do knihovny. **Export** vytvoří přenositelný soubor `.bap.json` pro oba systémy.
-5. Ve vybraném profilu klikni na **Aktivovat** a přepni do hry. Profiler nech běžet v otevřeném nebo minimalizovaném okně. Přiřazené klávesy jsou stisknuté po celou dobu aktivního vstupu a uvolní se po jeho skončení.
+Click **Updates…** at the bottom of the main window, then click **Check for updates**. Profiler can use an existing GitHub CLI session if `gh` is installed and signed in to an account with repository access. You can also enter a fine-grained token for `Tolpo/black-adders-profiler` with **Contents: Read-only** permission. A token entered in the dialog stays in memory for that update session. [GitHub personal access token settings](https://github.com/settings/personal-access-tokens)
 
-Klávesový výstup jde do okna, které má právě fokus. V okně profileru je výstup pozastavený. Aplikace zpracovává profil během hry na počítači. Původní joystickové vstupy jsou nadále dostupné hrám, které je čtou přímo. Na Windows mají aplikace omezenou možnost posílat klávesy do okna s vyššími oprávněními. [Microsoft SendInput](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput)
+Profiler selects the package for your installation and verifies its SHA-256 checksum against the GitHub release. On Windows, Profiler closes before launching the installer. On Linux, system packages use `pkexec` to authorize installation, and per-user `.tar.gz` installations run their own install script. Restart Profiler after an update on Linux.
 
-### Oznamovací oblast
+## Usage
 
-Klikni pravým tlačítkem na ikonu Black Adders Profileru a vyber uložený profil. Při připojeném X52 Pro se rovnou aktivuje. Křížek v hlavním okně ho schová do oznamovací oblasti. Nabídka **Ukončit** zavře celou aplikaci a uvolní výstupy. Na Linuxu potřebuje ikona desktop s podporou StatusNotifier a GTK 3 s AppIndicator. [Ayatana AppIndicator](https://github.com/AyatanaIndicators/libayatana-appindicator)
+1. Connect the X52 Pro via USB and check the status at the top right. The **Input monitor** shows pressed buttons, POV hat direction, and the position of each axis exposed by the operating system.
+2. Click **Import** to open an existing profile or **New** to create your own.
+3. Select a mode and double-click a control. With the joystick connected, you can also click **Detect control**, then press a button, use a hat switch, or move an axis. On the **Keyboard shortcut** tab, click **Record shortcut…**, press a shortcut such as `Ctrl + Shift + F`, and release the keys. You can also enter a combination of up to eight keys manually, starting with the modifiers.
+4. Click **Save** to store the profile in the library. **Export** creates a portable `.bap.json` file that works on Windows and Linux.
+5. With the profile selected, click **Activate** and switch to the game. Leave Profiler running with its window open or minimized. Profiler holds the bound keys while the input is active and releases them when it ends.
 
-Volba **Nastavení → Spustit se systémem** spustí Profiler po přihlášení do aktuálního účtu. Ve Windows můžeš stejnou volbu ovládat přes položku **Black Adders Profiler** ve **Správci úloh → Aplikace po spuštění**. Pokud je dostupná oznamovací oblast, ikona se objeví u hodin. [Návod Microsoftu](https://support.microsoft.com/en-us/windows/experience/startup-boot/configure-startup-applications-in-windows)
+Profiler sends keystrokes to the window with focus and pauses output while its own window has focus. It processes the profile locally while you play. Games can still read the original joystick inputs directly. Windows restricts applications from sending keystrokes to windows running with higher privileges. [Microsoft SendInput documentation](https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendinput)
 
-Volba **Při přihlášení aktivovat poslední profil** použije naposledy aktivovaný uložený profil, jakmile je dostupný X52 Pro. Pokud aktivace vyžaduje potvrzení změny zařízení ve Windows, můžeš profil aktivovat ručně z nabídky ikony nebo z okna.
+Under **Settings → App language**, choose Czech, English, or the system default. The system default uses Czech on Czech-language systems and English on other systems. A manual selection takes effect the next time Profiler starts. Saved profile names and binding descriptions appear in their original language.
 
-Stisk tlačítka nebo použití kloboučku vybere jeho řádek v otevřené tabulce přiřazení. Pokud řádek skrývá filtr, Profiler ho dočasně ukáže.
+Launching Profiler again opens its existing window, including when it is hidden in the notification area.
 
-### Režimy a Pinkie
+### Notification area
 
-- Třípolohový volič X52 Pro přepíná přiřazení i zobrazenou vrstvu. Mezi přepnutími můžeš ručně otevřít jinou vrstvu k úpravě. Pokud ovladač Logitech ve Windows polohy skrývá, Profiler při připojení požádá o stejný režim čtení tlačítek, jaký používá ovládací panel joysticku. Při ukončení jej uvolní. V **Nastavení** lze fyzický volič vypnout a přepínat aktivní režim v okně.
-- V **Nastavení → Režimy v profilu** můžeš skrýt nepotřebné režimy. Poloha vypnutého režimu používá první zapnutý režim. Opětovným zapnutím se v editoru objeví i jeho uložená přiřazení.
-- Při zapnuté vrstvě Pinkie (B06) platí její přiřazení po dobu držení tlačítka. Po puštění se vrátí základní režim. Vlastní přiřazení v této vrstvě má přednost. Ostatní se přebírají ze základního režimu. **Odebrat přiřazení** umožní vstup ve vrstvě vypnout a při dalším použití obnovit převzetí.
-- **Nastavení** nabízí společnou prahovou hodnotu pro přiřazení os ke klávesám. Každému směru osy můžeš přiřadit vlastní kombinaci.
+Right-click the Black Adders Profiler icon and choose a saved profile. If an X52 Pro is connected, the profile activates immediately. Closing the main window hides it in the notification area. Choose **Quit** to exit Profiler and release its outputs. On Linux, the icon requires a desktop with StatusNotifier support and GTK 3 with AppIndicator. [Ayatana AppIndicator](https://github.com/AyatanaIndicators/libayatana-appindicator)
 
-### Analogové osy a microstick
+Enable **Settings → Start at sign-in** to launch Profiler when you sign in to the current account. On Windows, you can also control the **Black Adders Profiler** entry under **Task Manager → Startup apps**. If the notification area is available, the icon appears next to the clock. [Microsoft startup apps guide](https://support.microsoft.com/en-us/windows/experience/startup-boot/configure-startup-applications-in-windows)
 
-Vyber vrstvu a klikni na **Výstup os**. Ke každému vstupu můžeš přiřadit klávesy, přímou osu X52 Pro nebo virtuální osu. Vrstva Pinkie může převzít výstup ze základního režimu nebo ho změnit. Pro nativní i virtuální osu Profiler v dané vrstvě pozastaví klávesová přiřazení obou směrů.
+Enable **Activate the last used profile at sign-in** to reactivate the last saved profile you used once the X52 Pro is available. If Windows requires approval for a device change, activate the profile manually from the icon menu or the main window.
 
-- **Nativní osa X52 Pro** používá vstup, který systému hlásí joystick. Ve hře vyber zařízení **X52 Pro**. Nativní osa může zůstat pro hru dostupná i po přepnutí vrstvy. Pro řízení výstupu podle režimu použij virtuální osy.
-- **Virtuální osa** přeposílá hodnotu na zvolenou osu samostatného virtuálního joysticku. Ve Windows se používá vJoy **1**. V Linuxu Profiler při aktivaci vytvoří **Black Adders Profiler Virtual Joystick** přes `uinput`. [vJoy](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0) · [Dokumentace uinput](https://docs.kernel.org/input/uinput.html)
+Pressing a button or moving a hat switch selects its row in the open list of bindings. If a filter hides that row, Profiler reveals it temporarily.
 
-V **Osy a zařízení** najdeš aktuální výpis fyzických os a jejich polohu. Ve Windows můžeš nainstalovat nativní mapování pro X52 Pro z projektu Alexandreho Simoese Tavarese. Profiler zálohuje původní nastavení, aby ho mohl obnovit. Změnu načte hra po opětovném připojení joysticku a spuštění hry. Některé hry s limitem os mohou přestat zobrazovat fyzickou osu směru. [X52 PRO Mouse Ministick to Axes](https://github.com/alex-smtv/X52-PRO-Mouse-Ministick-to-Axes)
+### Modes and Pinkie
 
-Při aktivaci profilu s microstickem jako osami Profiler vypne samostatnou emulovanou myš **SaitekMouse**, pokud ji Windows hlásí. Tím se vypnou i kliky a rolování tohoto virtuálního zařízení. Potvrzení správce se zobrazí jen při změně jeho stavu. **Osy a zařízení → Obnovit myš** vrátí emulaci zpět.
+- The X52 Pro’s three-position selector switches the active bindings and the displayed layer. You can open another layer for editing between selector changes. If the Windows Logitech driver hides the selector positions, Profiler requests the same button reporting mode as the joystick control panel when it connects and releases that mode when it exits. You can disable the physical selector in **Settings** and switch the active mode in the main window.
+- Under **Settings → Profile modes**, disable modes you do not use. A disabled selector position uses the first enabled mode. Re-enable a mode to see its saved bindings in the editor.
+- When the Pinkie (B06) layer is enabled, its bindings apply while you hold the button. Releasing it returns to the base mode. The Pinkie layer uses its own bindings where defined and inherits the rest from the base mode. Click **Remove binding** to disable an input in the layer. Click it again to restore inheritance.
+- **Settings** provides a shared threshold for mapping axes to keys. You can bind a different key combination to each direction of an axis.
 
-Ve Falcon BMS Launcheru v3 otevři **Controls → All Axes → TQS: Cursor X & Y**. V náhledu přiřaď pohyb microsticku z X52 Pro, pokud používáš nativní osy. Pro virtuální výstup vyber X a Y zařízení vJoy. [Návod Falcon BMS Launcheru v3](https://github.com/BenchmarkSims/FalconBMS-LauncherV3#mapping-the-stick-and-cursor-ministick)
+### Analog axes and microstick
 
-### Displej X52 Pro
+Select a layer and click **Axis output**. You can assign keys, a native X52 Pro axis, or a virtual axis to each input. The Pinkie layer can inherit or override the base mode’s output. Selecting a native or virtual axis disables key bindings for both directions of that axis in the selected layer.
 
-První řádek MFD zobrazuje aktivní režim, druhý popis právě drženého ovladače a třetí název profilu. Bez popisu přiřazení se použije název ovladače. Každý řádek má 16 znaků bez diakritiky. Indikace SHIFT svítí, když je aktivní vrstva Pinkie. Ve Windows používá Profiler pro text Logitech DirectOutput a pro indikaci SHIFT rozhraní ovladače Logitech. Pokud používáš více stránek displeje, stránku Profileru vybereš levým kolečkem na plynovce. V Linuxu se displej ovládá přes USB a po instalaci aktualizovaných pravidel udev je potřeba joystick znovu připojit. [Logitech X52 Pro a DirectOutput](https://www.logitech.com/assets/65327/3/x52-professional-hotas.pdf) · [Protokol X52 Pro](https://git.nirenjan.com/mirror/libx52/commit/e9bfeb0f02c4289908754d2df12a22750bc24c5a)
+- **Native X52 Pro axis** uses the input reported to the operating system by the joystick. Select **X52 Pro** in the game. A native axis may remain available to the game after a layer change. Use virtual axes to control output by mode.
+- **Virtual axis** routes values to the selected axis of a separate virtual joystick. On Windows, Profiler uses vJoy device **1**. On Linux, activating a profile creates a **Black Adders Profiler Virtual Joystick** through `uinput`. [vJoy](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0) · [uinput documentation](https://docs.kernel.org/input/uinput.html)
 
-### Import `.pr0`
+**Axes and devices** shows the physical axes and their current positions. On Windows, you can install native X52 Pro mapping from Alexandre Simoes Tavares’s project. Profiler backs up the original settings so you can restore them. Reconnect the joystick and start the game to load the new settings. Games with an axis limit may stop listing the physical rudder axis. [X52 PRO Mouse Ministick to Axes](https://github.com/alex-smtv/X52-PRO-Mouse-Ministick-to-Axes)
 
-Import převádí naprogramované režimy a vrstvy Pinkie, klávesová přiřazení, makra a jednotlivé akce svislého rolování. U os podporuje tři poziční pásma s neutrálním středem a příkazy podle směru pohybu. Citlivost směrové osy převádí lineárně na počet akcí při pohybu od kraje do kraje. Pokud profil používá microstick pro pohyb myši, import v příslušné vrstvě nastaví virtuální osy X a Y. Nepodporované položky zobrazí v přehledu. Výsledek můžeš upravit a uložit jako `.bap.json`. Profiler umí načíst i profily uložené v předchozích verzích.
+When you activate a profile that uses the microstick as axes, Profiler disables the separate emulated mouse **SaitekMouse** if Windows reports it. This also disables clicking and scrolling for that virtual device. Windows requests administrator approval only when the device state changes. **Axes and devices → Restore mouse** re-enables emulation.
 
-**Časované klávesy** jsou makro. Jedno tlačítko může postupně stisknout a uvolnit několik kláves s původními prodlevami. Samostatné kroky můžou běžet při stisku, držení i uvolnění tlačítka.
+In Falcon BMS Launcher v3, open **Controls → All Axes → TQS: Cursor X & Y**. In the preview, bind the X52 Pro microstick movement if you use native axes. For virtual output, select the X and Y axes of the vJoy device. [Falcon BMS Launcher v3 guide](https://github.com/BenchmarkSims/FalconBMS-LauncherV3#mapping-the-stick-and-cursor-ministick)
 
-V přiřazení ovladače otevři **Časované klávesy** a zvol **Vytvořit makro** nebo **Zobrazit a upravit makro**. U každého kroku vyber klávesu, stisk nebo uvolnění a prodlevu před akcí v milisekundách. Kroky můžeš v každé fázi přidávat, upravovat, přesouvat a odebírat. Fáze **Držení** se opakuje po dobu držení ovladače. Volba dokončení rozpracované fáze **Stisk** určuje, zda se při brzkém puštění nejdřív dokončí zbývající kroky stisku, nebo se rovnou spustí fáze **Puštění**.
+### X52 Pro display
 
-Pro záznam celé sekvence vyber fázi a klikni na **Nahrát makro**. Zahraj zkratku nebo posloupnost kláves v nahrávacím okně. Tlačítka **Zastavit** a **Přidat kroky** vloží zachycené stisky, uvolnění a prodlevy na konec zvolené fáze.
+The multifunction display (MFD) shows the active mode on the first line, the held control’s binding description on the second, and the profile name on the third. If a binding has no description, the display uses the control name. Each line holds 16 unaccented characters. The SHIFT indicator lights up while the Pinkie layer is active. On Windows, Profiler uses Logitech DirectOutput for text and the Logitech driver interface for the SHIFT indicator. If you have multiple display pages, use the left wheel on the throttle to select the Profiler page. On Linux, Profiler controls the display over USB. Reconnect the joystick after installing updated udev rules. [Logitech X52 Pro and DirectOutput](https://www.logitech.com/assets/65327/3/x52-professional-hotas.pdf) · [X52 Pro protocol](https://git.nirenjan.com/mirror/libx52/commit/e9bfeb0f02c4289908754d2df12a22750bc24c5a)
 
-## Uložené profily
+### Importing `.pr0` profiles
 
-Profiler ukládá profily do `Dokumenty/Black Adders Profiler/profiles` aktuálního uživatele. Používá systémovou složku Dokumenty, včetně přesměrované složky ve Windows a umístění nastaveného přes XDG v Linuxu.
+The importer converts programmed modes and Pinkie layers, key bindings, macros, and individual vertical scroll actions. For axes, it supports three position bands with a neutral center and commands triggered by movement direction. It converts sensitivity for directional axes linearly into the number of actions from end to end. If a profile uses the microstick to move the mouse, the importer assigns virtual X and Y axes in that layer. The import summary lists unsupported items. You can edit the imported profile and save it as `.bap.json`. Profiler also opens profiles saved in earlier versions.
 
-Při prvním spuštění po aktualizaci Profiler zkopíruje stávající profily z aplikačních dat. Zachová už uložené profily v Dokumentech i nastavení obnovení posledního profilu. Původní soubory v aplikačních datech zůstanou jako záloha.
+**Timed keys** lets a single button run a macro that presses and releases a sequence of keys with the original delays. Separate steps can run when you press, hold, or release the button.
 
-## Spuštění ze zdrojových souborů
+When editing a control binding, open **Timed keys** and click **Create macro…** or **View and edit macro…**. For each step, choose a key, whether to press or release it, and the delay before that action in milliseconds. You can add, edit, reorder, and remove steps in each phase. The **Hold** phase repeats while you hold the control. The setting for completing the **Press** phase determines whether an early release finishes the remaining press steps or starts the **Release** phase immediately.
 
-Ze složky projektu spusť v Pythonu 3.10 nebo novějším s podporou Tk příkaz `python -m black_adders`. Na Linuxu se příkaz obvykle jmenuje `python3`. V Debianu a Ubuntu můžeš podporu Tk doplnit balíčkem `python3-tk`.
+To record a full sequence, select a phase and click **Record macro**. Play the shortcut or key sequence in the recording window. Click **Stop** and then **Add steps** to append the recorded key presses, releases, and delays to the selected phase.
 
-Testy spustíš příkazem `python -m unittest discover -s test -v`. Čtení obou os microsticku bylo ověřeno s fyzickým X52 Pro ve Windows. Výstup přes vJoy a `uinput` byl ověřen se simulovaným rozhraním.
+## Saved profiles
 
-## Sestavení balíčků
+Profiler saves profiles in `Documents/Black Adders Profiler/profiles` for the current user. It uses the system’s Documents folder, including a redirected folder on Windows or the XDG-configured location on Linux.
 
-- Windows `packaging/windows/build.ps1 -Runtime <složka přenosného Pythonu x64 s Tk>` používá kompilátor .NET Framework systému Windows. Balíček obsahuje CPython 3.13.18 a Tk 8.6.15 z archivního balíčku `install_only_stripped`. [Python Build Standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261124)
-- Do `.build/vjoy/` vlož podepsaný instalátor vJoy 2.2.2.0 pod názvem `vJoySetup.exe` a licenci vydání jako `LICENSE.txt`. Jinou složku můžeš předat parametrem `-VJoyDirectory`. Sestavení kontroluje podpis instalátoru a kontrolní součty obou souborů. [Vydání vJoy](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0) · [Licence MIT](https://raw.githubusercontent.com/BrunnerInnovation/vJoy/v2.2.2.0/LICENSE.txt)
-- Linux `python3 packaging/linux/build.py` vytvoří `.deb` a `.tar.gz` ve složce `dist`.
-- CachyOS a Arch Linux `python3 packaging/linux/build_arch.py` vytvoří `.pkg.tar.zst` ve složce `dist`.
+On first launch after updating, Profiler copies existing profiles from the application data directory. It retains profiles already saved in Documents and the setting to restore the last used profile. The original files in the application data directory remain available as a backup.
+
+## Running from source
+
+From the project directory, run `python -m black_adders` with Python 3.10 or later and Tk support. On Linux, the Python command is usually `python3`. On Debian and Ubuntu, the `python3-tk` package provides Tk support.
+
+Run the tests with `python -m unittest discover -s test -v`. Both microstick axes were tested on a physical X52 Pro running on Windows. Simulated interfaces were used to verify vJoy and `uinput` output.
+
+## Building packages
+
+- On Windows, `packaging/windows/build.ps1 -Runtime <portable x64 Python folder with Tk>` uses the Windows .NET Framework compiler. The package includes CPython 3.13.18 and Tk 8.6.15 from the `install_only_stripped` archive. [Python Build Standalone](https://github.com/astral-sh/python-build-standalone/releases/tag/20261124)
+- Put the signed vJoy 2.2.2.0 installer in `.build/vjoy/` as `vJoySetup.exe` and the release license as `LICENSE.txt`. Use `-VJoyDirectory` to supply a different folder. The build checks the installer’s signature and the checksums of both files. [vJoy release](https://github.com/BrunnerInnovation/vJoy/releases/tag/v2.2.2.0) · [MIT license](https://raw.githubusercontent.com/BrunnerInnovation/vJoy/v2.2.2.0/LICENSE.txt)
+- For Linux, `python3 packaging/linux/build.py` creates the `.deb` and `.tar.gz` packages in `dist`.
+- For CachyOS and Arch Linux, `python3 packaging/linux/build_arch.py` creates the `.pkg.tar.zst` package in `dist`.

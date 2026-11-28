@@ -7,6 +7,7 @@ import tempfile
 from time import time_ns
 
 from . import APP_NAME
+from .i18n import tr
 
 
 _ROOT = Path(__file__).resolve().parents[1]
@@ -52,14 +53,16 @@ def _set_windows(enabled):
     current, kind = _windows_value(_RUN_KEY)
     if current is not None and (kind != winreg.REG_SZ or not _owns_windows_command(current)):
         if enabled:
-            raise OSError("Záznam automatického spuštění už používá jiná instalace.")
+            raise OSError(tr("Záznam automatického spuštění už používá jiná instalace.",
+                             "Another installation is already using the startup entry."))
         return
     if current is None and not enabled:
         return
     command = _windows_command()
     update_command = current is None or current.casefold() != command.casefold()
     if update_command and len(command.encode("utf-16-le")) // 2 > 260:
-        raise OSError("Cesta ke spuštění je pro automatický start Windows příliš dlouhá.")
+        raise OSError(tr("Cesta ke spuštění je pro automatický start Windows příliš dlouhá.",
+                         "The launch command is too long for Windows startup."))
     # Explorer and Task Manager use a DWORD state followed by a FILETIME.
     # Enabled records contain a zero time. Disabled ones keep the disabling time.
     changed_at = 0 if enabled else time_ns() // 100 + 116444736000000000
@@ -93,7 +96,8 @@ def _entry_fields(path):
     except FileNotFoundError:
         return {}
     except UnicodeError as error:
-        raise OSError("Záznam automatického spuštění nelze přečíst.") from error
+        raise OSError(tr("Záznam automatického spuštění nelze přečíst.",
+                         "Could not read the startup entry.")) from error
     return dict(line.split("=", 1) for line in content.splitlines() if "=" in line and not line.startswith("#"))
 
 
@@ -128,7 +132,8 @@ def _set_linux(enabled):
             path.unlink(missing_ok=True)
         return
     if path.exists() and _DESKTOP_OWNER not in values:
-        raise OSError("Záznam automatického spuštění už používá jiná aplikace.")
+        raise OSError(tr("Záznam automatického spuštění už používá jiná aplikace.",
+                         "Another application is already using the startup entry."))
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = None
     try:
@@ -168,4 +173,5 @@ def set_enabled(enabled):
     elif sys.platform.startswith("linux"):
         _set_linux(enabled)
     else:
-        raise OSError("Automatické spuštění je dostupné ve Windows a v Linuxu.")
+        raise OSError(tr("Automatické spuštění je dostupné ve Windows a v Linuxu.",
+                         "Startup at sign-in is available on Windows and Linux."))

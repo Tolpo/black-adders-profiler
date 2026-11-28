@@ -4,6 +4,7 @@ import sys
 import tkinter as tk
 from tkinter import ttk
 
+from .i18n import tr
 from .keys import KEYS
 
 
@@ -80,7 +81,7 @@ class _ChordCapture:
     def press(self, key, code, state, window_system):
         self.down.setdefault((key, code), None)
         if key is None:
-            self.error = "Tato klávesa není podporovaná. Zkus jinou."
+            self.error = tr("Tato klávesa není podporovaná. Zkus jinou.", "This key is unsupported. Try a different key.")
             return
         if self.single:
             if not self.keys:
@@ -94,7 +95,7 @@ class _ChordCapture:
                 if state & mask and not any(side in keys for side in sides):
                     keys.append(sides[0])
         if len(keys) > 8:
-            self.error = "Zkratka může obsahovat nejvýše osm kláves."
+            self.error = tr("Zkratka může obsahovat nejvýše osm kláves.", "A shortcut can contain up to eight keys.")
         elif len(keys) > len(self.keys):
             self.keys = tuple(sorted(keys, key=lambda name: _MODIFIER_ORDER.get(name, len(_MODIFIER_ORDER))))
 
@@ -112,7 +113,8 @@ def capture_keys(parent, on_capture, *, single=False):
     previous_grab = parent.grab_current()
     previous_focus = parent.focus_get()
     window = tk.Toplevel(parent)
-    window.title("Zachytit klávesu" if single else "Zachytit klávesovou zkratku")
+    window.title(tr("Zachytit klávesu", "Capture key") if single else
+                 tr("Zachytit klávesovou zkratku", "Capture keyboard shortcut"))
     window.transient(parent)
     window.resizable(False, False)
     system = window.tk.call("tk", "windowingsystem")
@@ -121,7 +123,8 @@ def capture_keys(parent, on_capture, *, single=False):
 
     body = ttk.Frame(window, padding=17)
     body.pack(fill="both", expand=True)
-    instruction = "Stiskni a pusť klávesu." if single else "Stiskni zkratku a pusť všechny její klávesy."
+    instruction = (tr("Stiskni a pusť klávesu.", "Press and release the key.") if single else
+                   tr("Stiskni zkratku a pusť všechny její klávesy.", "Press the shortcut, then release all its keys."))
     ttk.Label(body, text=instruction).pack(anchor="w")
     preview = tk.StringVar(master=window)
     ttk.Label(body, textvariable=preview, wraplength=320, width=43).pack(anchor="w", pady=(7, 10))
@@ -173,7 +176,7 @@ def capture_keys(parent, on_capture, *, single=False):
             chord.reset()
             preview.set("")
 
-    ttk.Button(body, text="Zrušit", command=close, takefocus=False).pack(side="right")
+    ttk.Button(body, text=tr("Zrušit", "Cancel"), command=close, takefocus=False).pack(side="right")
     window.protocol("WM_DELETE_WINDOW", close)
     window.bind("<KeyPress>", pressed)
     window.bind("<KeyRelease>", released)

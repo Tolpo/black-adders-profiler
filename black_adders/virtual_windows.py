@@ -6,6 +6,8 @@ from math import isfinite
 import os
 from pathlib import Path
 
+from .i18n import tr
+
 
 # Generic Desktop HID usages exposed by vJoy. Its second slider is named Dial.
 _USAGES = {"X": 0x30, "Y": 0x31, "Z": 0x32, "Rx": 0x33, "Ry": 0x34,
@@ -25,10 +27,12 @@ def _load_library():
             try:
                 library = c.CDLL(str(path))
             except OSError as error:
-                raise OSError(f"Nelze načíst rozhraní vJoy pro {architecture}: {error}") from error
+                raise OSError(tr(f"Nelze načíst rozhraní vJoy pro {architecture}: {error}",
+                                 f"Could not load the vJoy interface for {architecture}: {error}")) from error
             break
     if library is None:
-        raise OSError("Virtuální osy vyžadují nainstalované vJoy s rozhraním vJoyInterface.dll.")
+        raise OSError(tr("Virtuální osy vyžadují nainstalované vJoy s rozhraním vJoyInterface.dll.",
+                         "Virtual axes require vJoy and its vJoyInterface.dll library."))
 
     functions = (
         ("vJoyEnabled", w.BOOL, ()),
@@ -44,7 +48,8 @@ def _load_library():
         try:
             function = getattr(library, name)
         except AttributeError as error:
-            raise OSError(f"Nainstalované rozhraní vJoy neobsahuje funkci {name}.") from error
+            raise OSError(tr(f"Nainstalované rozhraní vJoy neobsahuje funkci {name}.",
+                             f"The installed vJoy interface is missing the {name} function.")) from error
         function.restype = result
         function.argtypes = arguments
     return library
@@ -55,10 +60,11 @@ class WindowsVirtualAxes:
 
     def __init__(self, device_id=1, axis_names=None):
         if type(device_id) is not int or not 1 <= device_id <= 16:
-            raise ValueError("Číslo zařízení vJoy musí být v rozsahu 1–16.")
+            raise ValueError(tr("Číslo zařízení vJoy musí být v rozsahu 1–16.",
+                                "The vJoy device number must be between 1 and 16."))
         requested = set(axis_names) if axis_names is not None else None
         if requested is not None and (not requested or requested - _USAGES.keys()):
-            raise ValueError("Neplatný výběr výstupních os vJoy.")
+            raise ValueError(tr("Neplatný výběr výstupních os vJoy.", "Invalid selection of vJoy output axes."))
 
         self.device_id = device_id
         self._library = _load_library()
@@ -66,14 +72,17 @@ class WindowsVirtualAxes:
         self._values = {}
         self._owned = False
         if not self._library.vJoyEnabled():
-            raise OSError("Ovladač vJoy není spuštěný.")
+            raise OSError(tr("Ovladač vJoy není spuštěný.", "The vJoy driver is not running."))
         status = self._library.GetVJDStatus(device_id)
         if status in (_OWN, _BUSY):
-            raise OSError(f"Zařízení vJoy {device_id} už používá jiná instance mapování.")
+            raise OSError(tr(f"Zařízení vJoy {device_id} už používá jiná instance mapování.",
+                             f"Another instance is already using vJoy device {device_id}."))
         if status == _MISSING:
-            raise OSError(f"Povol zařízení {device_id} ve Configure vJoy.")
+            raise OSError(tr(f"Povol zařízení {device_id} ve Configure vJoy.",
+                             f"Enable device {device_id} in Configure vJoy."))
         if status != _FREE:
-            raise OSError(f"Stav zařízení vJoy {device_id} nelze určit.")
+            raise OSError(tr(f"Stav zařízení vJoy {device_id} nelze určit.",
+                             f"Could not determine the state of vJoy device {device_id}."))
 
         # The SDK returns a negative error code for absent axes despite the BOOL signature.
         available = {name for name, usage in _USAGES.items() if self._library.GetVJDAxisExist(device_id, usage) > 0}
@@ -81,11 +90,14 @@ class WindowsVirtualAxes:
             requested = available
         if missing := requested - available:
             names = ", ".join(name for name in _USAGES if name in missing)
-            raise OSError(f"Povol osy {names} pro zařízení {device_id} ve Configure vJoy.")
+            raise OSError(tr(f"Povol osy {names} pro zařízení {device_id} ve Configure vJoy.",
+                             f"Enable axes {names} for device {device_id} in Configure vJoy."))
         if not requested:
-            raise OSError(f"Zařízení vJoy {device_id} nemá povolené žádné osy.")
+            raise OSError(tr(f"Zařízení vJoy {device_id} nemá povolené žádné osy.",
+                             f"vJoy device {device_id} has no enabled axes."))
         if not self._library.AcquireVJD(device_id):
-            raise OSError(f"Nepodařilo se získat zařízení vJoy {device_id}.")
+            raise OSError(tr(f"Nepodařilo se získat zařízení vJoy {device_id}.",
+                             f"Could not acquire vJoy device {device_id}."))
         self._owned = True
 
         try:
@@ -96,7 +108,8 @@ class WindowsVirtualAxes:
                 if (not self._library.GetVJDAxisMin(device_id, usage, c.byref(minimum))
                         or not self._library.GetVJDAxisMax(device_id, usage, c.byref(maximum))
                         or minimum.value >= maximum.value):
-                    raise OSError(f"Nelze načíst rozsah osy {name} zařízení vJoy {device_id}.")
+                    raise OSError(tr(f"Nelze načíst rozsah osy {name} zařízení vJoy {device_id}.",
+                                     f"Could not read the range of axis {name} on vJoy device {device_id}."))
                 self._ranges[name] = (minimum.value, maximum.value)
             self.update({})
         except BaseException:
@@ -119,7 +132,9 @@ class WindowsVirtualAxes:
             else:
                 failed.append(name)
         if failed:
-            raise OSError(f"Zařízení vJoy {self.device_id} nepřijalo osy {', '.join(failed)}.")
+            axes = ", ".join(failed)
+            raise OSError(tr(f"Zařízení vJoy {self.device_id} nepřijalo osy {axes}.",
+                             f"vJoy device {self.device_id} rejected axes {axes}."))
 
     def close(self):
         if self._owned:

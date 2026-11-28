@@ -6,6 +6,7 @@ import math
 import os
 import struct
 
+from .i18n import tr
 from .linux import (
     ABS_RUDDER, ABS_THROTTLE, BTN_JOYSTICK, BUS_VIRTUAL, EVENT, EV_ABS, EV_KEY, EV_SYN,
     IOC_WRITE, STANDARD_AXES, SYN_REPORT, UINPUT_SETUP, _ioctl_number,
@@ -33,22 +34,28 @@ def _axis_value(value):
 class LinuxVirtualAxes:
     def __init__(self, device_id=1, axis_names=None):
         if type(device_id) is not int or not 1 <= device_id <= 16:
-            raise ValueError('Číslo virtuálního joysticku musí být od 1 do 16.')
+            raise ValueError(tr('Číslo virtuálního joysticku musí být od 1 do 16.',
+                                'The virtual joystick number must be between 1 and 16.'))
         selected = set(AXIS_CODES if axis_names is None else axis_names)
         if not selected or selected - AXIS_CODES.keys():
-            raise ValueError('Vyberte alespoň jednu platnou výstupní osu virtuálního joysticku.')
+            raise ValueError(tr('Vyberte alespoň jednu platnou výstupní osu virtuálního joysticku.',
+                                'Select at least one valid virtual joystick output axis.'))
         self._codes = {name: code for name, code in AXIS_CODES.items() if name in selected}
         self._values = dict.fromkeys(self._codes.values(), 0)
         try:
             self._fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
         except PermissionError as error:
             raise PermissionError(
-                error.errno, 'Chybí přístup k virtuálnímu joysticku. Zkontrolujte pravidla udev a aktivní relaci.',
+                error.errno,
+                tr('Chybí přístup k virtuálnímu joysticku. Zkontrolujte pravidla udev a aktivní relaci.',
+                   'Access to the virtual joystick is denied. Check the udev rules and the active session.'),
                 error.filename,
             ) from error
         except FileNotFoundError as error:
             raise FileNotFoundError(
-                error.errno, 'Virtuální joystick vyžaduje modul uinput. Příkaz pro načtení je sudo modprobe uinput.',
+                error.errno,
+                tr('Virtuální joystick vyžaduje modul uinput. Příkaz pro načtení je sudo modprobe uinput.',
+                   'The virtual joystick requires the uinput module. Load it with sudo modprobe uinput.'),
                 error.filename,
             ) from error
 
@@ -73,7 +80,7 @@ class LinuxVirtualAxes:
 
     def update(self, axes):
         if self._fd is None:
-            raise OSError(errno.EBADF, 'Virtuální joystick je zavřený.')
+            raise OSError(errno.EBADF, tr('Virtuální joystick je zavřený.', 'The virtual joystick is closed.'))
         values = {code: _axis_value(axes.get(name, 0.0)) for name, code in self._codes.items()}
         changed = {code: value for code, value in values.items() if self._values[code] != value}
         if changed:
@@ -85,7 +92,8 @@ class LinuxVirtualAxes:
         packet = b''.join(EVENT.pack(0, 0, EV_ABS, code, value) for code, value in values.items())
         packet += EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0)
         if os.write(fd, packet) != len(packet):
-            raise OSError(errno.EIO, 'Zápis os do virtuálního joysticku selhal.')
+            raise OSError(errno.EIO, tr('Zápis os do virtuálního joysticku selhal.',
+                                        'Could not send axis values to the virtual joystick.'))
 
     def close(self):
         if self._fd is not None:

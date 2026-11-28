@@ -7,6 +7,7 @@ from pathlib import Path
 import struct
 import time
 
+from .i18n import tr
 from .keys import KEYS
 
 
@@ -152,7 +153,9 @@ class LinuxJoystick:
 
         if denied is not None:
             raise PermissionError(
-                denied.errno, 'Chybí přístup k X52 Pro. Nainstalujte pravidla udev a znovu připojte X52 Pro.',
+                denied.errno,
+                tr('Chybí přístup k X52 Pro. Nainstalujte pravidla udev a znovu připojte X52 Pro.',
+                   'Access to the X52 Pro is denied. Install the udev rules and reconnect the X52 Pro.'),
                 denied.filename,
             ) from denied
         return None
@@ -172,7 +175,7 @@ class LinuxJoystick:
             except BlockingIOError:
                 break
             if not data:
-                raise OSError(errno.ENODEV, 'X52 Pro byl odpojen.')
+                raise OSError(errno.ENODEV, tr('X52 Pro byl odpojen.', 'The X52 Pro was disconnected.'))
 
             for _seconds, _micros, event_type, code, value in EVENT.iter_unpack(data):
                 if self._resyncing:
@@ -218,12 +221,16 @@ class LinuxKeyboard:
             self._fd = os.open('/dev/uinput', os.O_WRONLY | os.O_NONBLOCK)
         except PermissionError as exc:
             raise PermissionError(
-                exc.errno, 'Chybí přístup k virtuální klávesnici. Zkontrolujte pravidla udev a aktivní relaci.',
+                exc.errno,
+                tr('Chybí přístup k virtuální klávesnici. Zkontrolujte pravidla udev a aktivní relaci.',
+                   'Access to the virtual keyboard is denied. Check the udev rules and the active session.'),
                 exc.filename,
             ) from exc
         except FileNotFoundError as exc:
             raise FileNotFoundError(
-                exc.errno, 'Virtuální klávesnice vyžaduje modul uinput. Příkaz pro načtení je sudo modprobe uinput.',
+                exc.errno,
+                tr('Virtuální klávesnice vyžaduje modul uinput. Příkaz pro načtení je sudo modprobe uinput.',
+                   'The virtual keyboard requires the uinput module. Load it with sudo modprobe uinput.'),
                 exc.filename,
             ) from exc
 
@@ -267,13 +274,15 @@ class LinuxKeyboard:
             self._pointer = fd
         packet = EVENT.pack(0, 0, EV_REL, REL_WHEEL, detents) + EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0)
         if os.write(self._pointer, packet) != len(packet):
-            raise OSError(errno.EIO, 'Zápis rolování do virtuální myši selhal.')
+            raise OSError(errno.EIO, tr('Zápis rolování do virtuální myši selhal.',
+                                        'Could not send scrolling to the virtual mouse.'))
 
     def _write_key(self, key, value):
         code = KEYS[key][1]
         packet = EVENT.pack(0, 0, EV_KEY, code, value) + EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0)
         if os.write(self._fd, packet) != len(packet):
-            raise OSError(errno.EIO, 'Zápis klávesy do virtuální klávesnice selhal.')
+            raise OSError(errno.EIO, tr('Zápis klávesy do virtuální klávesnice selhal.',
+                                        'Could not send a key to the virtual keyboard.'))
 
     def close(self):
         keyboard, pointer = self._fd, self._pointer

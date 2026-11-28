@@ -11,8 +11,10 @@ from uuid import uuid4
 
 from . import APP_NAME, VERSION
 from .branding import APP_ICON, HEADER_ICON, WINDOWS_ICON
-from .controls import AXES, AXIS_LABELS, BUTTON_LABELS, CONTROLS, DIRECTION_LABELS, NATIVE_AXIS, virtual_axis_values, VIRTUAL_AXES
+from .controls import (AXES, AXIS_LABELS, BUTTON_LABELS, CONTROLS, DIRECTION_LABELS, NATIVE_AXIS,
+                       VIRTUAL_AXES, localize_controls, virtual_axis_values)
 from .engine import Engine
+from .i18n import LANGUAGE_CHOICES, read_language, set_language, tr, write_language
 from .key_capture import capture_keys
 from .keys import KEYS
 from .macro_editor import open_macro_editor
@@ -84,9 +86,10 @@ class Profiler:
         self.display_open = display_open
         self.display = None
         self.display_controls = []
-        self.display_status = "Displej se připojí při aktivaci profilu."
+        self.display_status = tr("Displej se připojí při aktivaci profilu.", "The display connects when a profile is activated.")
         self.tray = None
         self.system_busy = False
+        self.update_busy = False
         self.latest_axes = {}
         self.joystick = None
         self.engine = Engine()
@@ -126,15 +129,19 @@ class Profiler:
         last = self.startup_profile.last_profile() if restore else None
         if last is not None and self.open_library(last, background=True):
             self.restore_pending = True
-            self.report(f"Profil {self.profile.name} se aktivuje po připojení X52 Pro.")
+            self.report(tr("Profil {name} se aktivuje po připojení X52 Pro.",
+                           "{name} will activate when the X52 Pro connects.").format(name=self.profile.name))
         else:
             if self.library:
                 self.open_library(self.library[0][1], background=at_login)
             if restore:
-                self.report("Poslední používaný profil není dostupný. Aktivuj uložený profil z knihovny.", warning=True)
+                self.report(tr("Poslední používaný profil není dostupný. Aktivuj uložený profil z knihovny.",
+                               "The last used profile is unavailable. Activate a saved profile from the library."),
+                            warning=True)
         if migration_error is not None:
-            self.report(f"Knihovna profilů je dočasně v původní složce. Přesun do Dokumentů se nezdařil. {migration_error}",
-                        warning=True)
+            self.report(tr("Knihovna profilů je dočasně v původní složce. Přesun do Dokumentů se nezdařil.",
+                           "The profile library is temporarily in its original folder. Migration to Documents failed.")
+                        + f" {migration_error}", warning=True)
         self.refresh_profile()
         if tray_type is not None:
             try:
@@ -161,7 +168,7 @@ class Profiler:
         brand.pack(side="left")
         label(brand, APP_NAME, size=21, bold=True, bg=BG).pack(anchor="w")
         label(brand, "X52 PROFESSIONAL H.O.T.A.S.", size=9, color=MUTED, bold=True, bg=BG).pack(anchor="w")
-        self.connection = label(header, "Hledám joystick…", color=MUTED, bg=FIELD, padx=12, pady=7)
+        self.connection = label(header, tr("Hledám joystick…", "Looking for joystick…"), color=MUTED, bg=FIELD, padx=12, pady=7)
         self.connection.pack(side="right")
 
         content = tk.Frame(outer, bg=BG)
@@ -174,13 +181,13 @@ class Profiler:
 
         library = panel(sidebar, padx=13, pady=12)
         library.pack(fill="x", pady=(0, 12))
-        label(library, "Knihovna profilů", size=13, bold=True).pack(fill="x", pady=(0, 8))
+        label(library, tr("Knihovna profilů", "Profile library"), size=13, bold=True).pack(fill="x", pady=(0, 8))
         self.profile_box = ttk.Combobox(library, state="readonly", width=19)
         self.profile_box.pack(fill="x", pady=(0, 7))
         self.profile_box.bind("<<ComboboxSelected>>", self.select_library)
         file_actions = ttk.Frame(library)
         file_actions.pack(fill="x")
-        for index, (text, command) in enumerate((("Nový", self.new), ("Import", self.import_file),
+        for index, (text, command) in enumerate(((tr("Nový", "New"), self.new), ("Import", self.import_file),
                                                    ("Export", self.export_file))):
             file_actions.columnconfigure(index, weight=1, uniform="file")
             ttk.Button(file_actions, text=text, command=command, width=5).grid(
@@ -188,8 +195,8 @@ class Profiler:
 
         live = panel(sidebar, padx=13, pady=12)
         live.pack(fill="both", expand=True)
-        label(live, "Monitor vstupů", size=13, bold=True).pack(fill="x", pady=(0, 6))
-        self.live_mode = label(live, "Připoj X52 Pro přes USB.", color=MUTED, wraplength=235, justify="left")
+        label(live, tr("Monitor vstupů", "Input monitor"), size=13, bold=True).pack(fill="x", pady=(0, 6))
+        self.live_mode = label(live, tr("Připoj X52 Pro přes USB.", "Connect the X52 Pro via USB."), color=MUTED, wraplength=235, justify="left")
         self.live_mode.pack(fill="x", pady=(0, 8))
         axes = ttk.Frame(live)
         axes.pack(fill="x")
@@ -202,9 +209,10 @@ class Profiler:
             value = label(axes, "–", color=MUTED, size=9, width=5)
             value.grid(row=row, column=2, sticky="e")
             self.axis_values[axis] = bar, value
-        self.live_buttons = label(live, "Tlačítka   –\nPOV 1      –", color=MUTED, wraplength=236, justify="left")
+        self.live_buttons = label(live, tr("Tlačítka   –\nPOV 1      –", "Buttons   –\nPOV 1     –"),
+                                  color=MUTED, wraplength=236, justify="left")
         self.live_buttons.pack(fill="x", pady=(10, 4))
-        ttk.Button(live, text="Osy a zařízení", command=self.device_settings).pack(fill="x", pady=(6, 0))
+        ttk.Button(live, text=tr("Osy a zařízení", "Axes and devices"), command=self.device_settings).pack(fill="x", pady=(6, 0))
 
         editor = panel(content, padx=15, pady=12)
         editor.grid(row=0, column=1, sticky="nsew")
@@ -213,16 +221,16 @@ class Profiler:
         head.columnconfigure(0, weight=1)
         self.profile_title = label(head, size=17, bold=True)
         self.profile_title.grid(row=0, column=0, sticky="ew")
-        ttk.Button(head, text="Nastavení", command=self.settings).grid(row=0, column=3, padx=(7, 0))
-        ttk.Button(head, text="Uložit", command=self.save).grid(row=0, column=2, padx=(7, 0))
-        self.activate = ttk.Button(head, text="Aktivovat", style="Accent.TButton", command=self.toggle_output)
+        ttk.Button(head, text=tr("Nastavení", "Settings"), command=self.settings).grid(row=0, column=3, padx=(7, 0))
+        ttk.Button(head, text=tr("Uložit", "Save"), command=self.save).grid(row=0, column=2, padx=(7, 0))
+        self.activate = ttk.Button(head, text=tr("Aktivovat", "Activate"), style="Accent.TButton", command=self.toggle_output)
         self.activate.grid(row=0, column=1)
 
         self.mode_layout = ttk.Frame(editor)
         self.mode_layout.pack(fill="x", pady=(0, 9))
         self.mode_buttons = {}
         for layer in LAYERS:
-            title = f"{layer[0]} + Pinkie" if layer.endswith("+") else f"Režim {layer}"
+            title = f"{layer[0]} + Pinkie" if layer.endswith("+") else tr(f"Režim {layer}", f"Mode {layer}")
             self.mode_buttons[layer] = ttk.Button(self.mode_layout, text=title,
                                                  command=lambda chosen=layer: self.select_layer(chosen))
 
@@ -231,19 +239,19 @@ class Profiler:
         self.layer_title = label(toolbar, bold=True)
         self.layer_title.pack(side="left", fill="x", expand=True)
         self.assigned_only = tk.BooleanVar(value=False)
-        ttk.Checkbutton(toolbar, text="Jen přiřazené", variable=self.assigned_only,
+        ttk.Checkbutton(toolbar, text=tr("Jen přiřazené", "Assigned only"), variable=self.assigned_only,
                         command=self.refresh_filter).pack(side="right", padx=(8, 0))
         self.filter = tk.StringVar()
-        label(toolbar, "Hledat", color=MUTED).pack(side="left", padx=(8, 6))
+        label(toolbar, tr("Hledat", "Search"), color=MUTED).pack(side="left", padx=(8, 6))
         ttk.Entry(toolbar, textvariable=self.filter, width=18).pack(side="left")
         self.filter.trace_add("write", lambda *_: self.refresh_filter())
 
         table = ttk.Frame(editor)
         table.pack(fill="both", expand=True)
         self.tree = ttk.Treeview(table, columns=("control", "keys", "label"), show="headings", selectmode="browse")
-        self.tree.heading("control", text="Ovladač", anchor="w")
-        self.tree.heading("keys", text="Výstup", anchor="w")
-        self.tree.heading("label", text="Popis", anchor="w")
+        self.tree.heading("control", text=tr("Ovladač", "Control"), anchor="w")
+        self.tree.heading("keys", text=tr("Výstup", "Output"), anchor="w")
+        self.tree.heading("label", text=tr("Popis", "Description"), anchor="w")
         self.tree.column("control", width=203, minwidth=143, stretch=True)
         self.tree.column("keys", width=210, minwidth=155, stretch=True)
         self.tree.column("label", width=180, minwidth=90, stretch=True)
@@ -259,17 +267,24 @@ class Profiler:
 
         buttons = ttk.Frame(editor)
         buttons.pack(fill="x", pady=(10, 0))
-        self.detect = ttk.Button(buttons, text="Zachytit ovladač", command=self.start_capture)
+        self.detect = ttk.Button(buttons, text=tr("Zachytit ovladač", "Detect control"), command=self.start_capture)
         self.detect.pack(side="left")
-        ttk.Button(buttons, text="Výstup os", command=self.axis_settings).pack(side="left", padx=(7, 0))
-        ttk.Button(buttons, text="Odebrat přiřazení", command=self.remove_binding).pack(side="right")
-        ttk.Button(buttons, text="Upravit přiřazení", command=self.edit_row).pack(side="right", padx=(0, 7))
+        ttk.Button(buttons, text=tr("Výstup os", "Axis output"), command=self.axis_settings).pack(side="left", padx=(7, 0))
+        ttk.Button(buttons, text=tr("Odebrat přiřazení", "Remove binding"), command=self.remove_binding).pack(side="right")
+        ttk.Button(buttons, text=tr("Upravit přiřazení", "Edit binding"), command=self.edit_row).pack(side="right", padx=(0, 7))
 
         footer = tk.Frame(outer, bg=BG)
         footer.pack(fill="x", pady=(8, 0))
-        self.status = label(footer, "Vyber ovladač dvojklikem a přiřaď mu klávesy.", color=MUTED, bg=BG)
+        self.status = label(footer, tr("Vyber ovladač dvojklikem a přiřaď mu klávesy.",
+                                       "Double-click a control to assign keys."), color=MUTED, bg=BG)
         self.status.pack(side="left", fill="x", expand=True)
         label(footer, f"v{VERSION}", color=MUTED, bg=BG, size=9).pack(side="right", padx=(8, 0))
+        ttk.Button(footer, text=tr("Aktualizace…", "Updates…"), command=self.check_updates).pack(side="right")
+
+    def check_updates(self):
+        from .update_dialog import open_updates
+
+        open_updates(self)
 
     def report(self, text, warning=False):
         self.status.configure(text=text, fg=WARN if warning else MUTED)
@@ -325,7 +340,7 @@ class Profiler:
     def restore_library_selection(self):
         index = next((i for i, (_, path) in enumerate(self.library) if path == self.path), None)
         if index is None:
-            self.profile_box.set("Vybrat uložený profil…")
+            self.profile_box.set(tr("Vybrat uložený profil…", "Select a saved profile…"))
         else:
             self.profile_box.current(index)
 
@@ -342,10 +357,10 @@ class Profiler:
             profile = load_profile(path)
         except (OSError, ValueError, RecursionError) as error:
             if not background:
-                messagebox.showerror("Otevření profilu", str(error), parent=self.root)
+                messagebox.showerror(tr("Otevření profilu", "Open profile"), str(error), parent=self.root)
             return False
         self.use_profile(profile, path)
-        self.report(f"Profil {profile.name} je otevřený.")
+        self.report(tr(f"Profil {profile.name} je otevřený.", f"Opened {profile.name}."))
         return True
 
     def use_profile(self, profile, path=None, dirty=False):
@@ -397,24 +412,25 @@ class Profiler:
         for control, text in CONTROLS.items():
             source = control[1:-1] if control.startswith("a") else None
             binding = self.profile.binding(self.layer, control)
-            keys = ("Časované klávesy" if binding.macro else " + ".join(binding.keys)) if binding else ""
+            keys = (tr("Časované klávesy", "Timed keys") if binding.macro else " + ".join(binding.keys)) if binding else ""
             if binding and binding.wheel:
-                keys = "Rolování nahoru" if binding.wheel > 0 else "Rolování dolů"
+                keys = tr("Rolování nahoru", "Scroll up") if binding.wheel > 0 else tr("Rolování dolů", "Scroll down")
             description = binding.label if binding else ""
             inherited = binding and control not in self.profile.bindings[self.layer]
             if source in routes:
                 if control.endswith("+"):
                     continue
                 target = routes[source]
-                keys = "Nativní osa X52 Pro" if target == NATIVE_AXIS else f"Virtuální osa {target}"
+                keys = (tr("Nativní osa X52 Pro", "Native X52 Pro axis") if target == NATIVE_AXIS
+                        else tr("Virtuální osa {axis}", "Virtual axis {axis}").format(axis=target))
                 text, description = AXIS_LABELS[source], ""
                 inherited = source not in self.profile.axis_routes[self.layer]
             if not description and inherited:
-                description = "Převzato ze základní vrstvy"
+                description = tr("Převzato ze základní vrstvy", "Inherited from the base layer")
             if self.profile.pinkie and control == "b6":
-                description = "Přepíná vrstvu Pinkie"
+                description = tr("Přepíná vrstvu Pinkie", "Switches to the Pinkie layer")
             if self.automatic() and control in ("b28", "b29", "b30"):
-                description = "Přepíná aktivní režim"
+                description = tr("Přepíná aktivní režim", "Selects the active mode")
             if control != self.revealed_control:
                 if self.assigned_only.get() and not keys:
                     continue
@@ -451,11 +467,13 @@ class Profiler:
 
     def can_switch(self):
         if self.system_busy:
-            self.report("Počkej na dokončení změny zařízení.")
+            self.report(tr("Počkej na dokončení změny zařízení.", "Wait for the device change to finish."))
             return False
         if not self.dirty:
             return True
-        result = messagebox.askyesnocancel("Změny profilu", "Uložit změny v otevřeném profilu?", parent=self.root)
+        result = messagebox.askyesnocancel(tr("Změny profilu", "Profile changes"),
+                                           tr("Uložit změny v otevřeném profilu?", "Save changes to the open profile?"),
+                                           parent=self.root)
         return result is False or (result is True and self.save())
 
     def new(self):
@@ -473,19 +491,20 @@ class Profiler:
             self.directory.mkdir(parents=True, exist_ok=True)
             save_profile(self.profile, path)
         except OSError as error:
-            messagebox.showerror("Uložení profilu", str(error), parent=self.root)
+            messagebox.showerror(tr("Uložení profilu", "Save profile"), str(error), parent=self.root)
             return False
         self.path, self.dirty = path, False
         self.refresh_profile()
         self.refresh_library()
-        self.report(f"Profil {self.profile.name} byl uložený do knihovny.")
+        self.report(tr(f"Profil {self.profile.name} byl uložený do knihovny.", f"Saved {self.profile.name} to the library."))
         if self.output_active():
             self.remember_active_profile()
         return True
 
     def import_file(self):
-        file = filedialog.askopenfilename(parent=self.root, title="Importovat profil X52 Pro",
-                                          filetypes=[("Profily X52 Pro", ("*.pr0", "*.json")), ("Všechny soubory", "*")])
+        file = filedialog.askopenfilename(parent=self.root, title=tr("Importovat profil X52 Pro", "Import X52 Pro profile"),
+                                          filetypes=[(tr("Profily X52 Pro", "X52 Pro profiles"), ("*.pr0", "*.json")),
+                                                     (tr("Všechny soubory", "All files"), "*")])
         if not file:
             return
         try:
@@ -495,7 +514,7 @@ class Profiler:
             else:
                 profile, notes = load_profile(file), []
         except (OSError, ValueError, RecursionError) as error:
-            messagebox.showerror("Import profilu", str(error), parent=self.root)
+            messagebox.showerror(tr("Import profilu", "Import profile"), str(error), parent=self.root)
             return
         if self.can_switch():
             self.use_profile(profile, dirty=True)
@@ -504,13 +523,15 @@ class Profiler:
             mode = profile.mode_for("1")
             routes = profile.routes_for(mode)
             if routes.get("MicroX") == "X" and routes.get("MicroY") == "Y":
-                self.report(f"{profile.name} · Microstick posílá virtuální osy X a Y v režimu {mode}.")
+                self.report(tr("{name} · Microstick posílá virtuální osy X a Y v režimu {mode}.",
+                               "{name} · The microstick outputs virtual X and Y axes in mode {mode}.")
+                            .format(name=profile.name, mode=mode))
             else:
-                self.report(f"Profil {profile.name} je připravený k uložení.")
+                self.report(tr(f"Profil {profile.name} je připravený k uložení.", f"{profile.name} is ready to save."))
 
     def import_report(self, notes):
-        window, body = self.open_dialog("Výsledek importu .pr0", 590)
-        label(body, "Přeskočené položky", size=14, bold=True).pack(anchor="w", pady=(0, 8))
+        window, body = self.open_dialog(tr("Výsledek importu .pr0", ".pr0 import results"), 590)
+        label(body, tr("Přeskočené položky", "Skipped items"), size=14, bold=True).pack(anchor="w", pady=(0, 8))
         reading = ttk.Frame(body)
         reading.pack(fill="both", expand=True, pady=(0, 12))
         area = tk.Text(reading, height=13, wrap="word", bg=FIELD, fg=TEXT, relief="flat", padx=8, pady=8)
@@ -520,20 +541,20 @@ class Profiler:
         area.pack(fill="both", expand=True)
         area.insert("1.0", "\n".join(f"• {note}" for note in notes))
         area.configure(state="disabled")
-        ttk.Button(body, text="Zavřít", command=window.destroy).pack(side="right")
+        ttk.Button(body, text=tr("Zavřít", "Close"), command=window.destroy).pack(side="right")
 
     def export_file(self):
-        file = filedialog.asksaveasfilename(parent=self.root, title="Exportovat profil",
+        file = filedialog.asksaveasfilename(parent=self.root, title=tr("Exportovat profil", "Export profile"),
                                             defaultextension=".bap.json",
-                                            filetypes=[("Profil Black Adders", "*.bap.json")])
+                                            filetypes=[(tr("Profil Black Adders", "Black Adders profile"), "*.bap.json")])
         if not file:
             return
         try:
             save_profile(self.profile, file)
         except OSError as error:
-            messagebox.showerror("Export profilu", str(error), parent=self.root)
+            messagebox.showerror(tr("Export profilu", "Export profile"), str(error), parent=self.root)
             return
-        self.report(f"Profil byl exportovaný do {Path(file).name}.")
+        self.report(tr(f"Profil byl exportovaný do {Path(file).name}.", f"Exported the profile to {Path(file).name}."))
 
     def open_dialog(self, title, width):
         if self.capture:
@@ -557,54 +578,75 @@ class Profiler:
     def settings(self):
         from .autostart import is_enabled, set_enabled
 
-        window, body = self.open_dialog("Nastavení", 390)
+        window, body = self.open_dialog(tr("Nastavení", "Settings"), 390)
         profile = self.profile
         name = tk.StringVar(value=profile.name)
-        label(body, "Název profilu", bold=True).pack(fill="x")
+        label(body, tr("Název profilu", "Profile name"), bold=True).pack(fill="x")
         entry = ttk.Entry(body, textvariable=name)
         entry.pack(fill="x", pady=(3, 12))
         mode_auto = tk.BooleanVar(value=self.automatic())
-        ttk.Checkbutton(body, text="Používat fyzický volič režimů", variable=mode_auto).pack(anchor="w")
+        ttk.Checkbutton(body, text=tr("Používat fyzický volič režimů", "Use the physical mode selector"), variable=mode_auto).pack(anchor="w")
         pinkie = tk.BooleanVar(value=profile.pinkie)
-        ttk.Checkbutton(body, text="Používat vrstvu Pinkie", variable=pinkie).pack(anchor="w", pady=(5, 12))
-        label(body, "Režimy v profilu", bold=True).pack(fill="x")
+        ttk.Checkbutton(body, text=tr("Používat vrstvu Pinkie", "Use the Pinkie layer"), variable=pinkie).pack(anchor="w", pady=(5, 12))
+        label(body, tr("Režimy v profilu", "Profile modes"), bold=True).pack(fill="x")
         mode_choices = ttk.Frame(body)
         mode_choices.pack(fill="x", pady=(4, 5))
         enabled = {mode: tk.BooleanVar(value=mode in profile.enabled_modes) for mode in MODES}
         for mode, variable in enabled.items():
-            ttk.Checkbutton(mode_choices, text=f"Režim {mode}", variable=variable).pack(side="left", padx=(0, 10))
-        label(body, "Poloha vypnutého režimu použije první zapnutý režim.",
+            ttk.Checkbutton(mode_choices, text=tr(f"Režim {mode}", f"Mode {mode}"), variable=variable).pack(side="left", padx=(0, 10))
+        label(body, tr("Poloha vypnutého režimu použije první zapnutý režim.",
+                       "The selector falls back to the first enabled mode in a disabled position."),
               color=MUTED, wraplength=345, justify="left").pack(fill="x", pady=(0, 12))
         threshold = tk.DoubleVar(value=profile.threshold * 100)
         cutoff = label(body, bold=True)
         cutoff.pack(fill="x")
-        threshold.trace_add("write", lambda *_: cutoff.configure(text=f"Práh pro přiřazení os   {threshold.get():.0f} %"))
+        cutoff_label = tr("Práh pro přiřazení os   {threshold:.0f} %", "Axis binding threshold   {threshold:.0f}%")
+
+        def refresh_cutoff(*_):
+            cutoff.configure(text=cutoff_label.format(threshold=threshold.get()))
+
+        threshold.trace_add("write", refresh_cutoff)
         ttk.Scale(body, from_=20, to=95, variable=threshold).pack(fill="x", pady=(5, 14))
-        cutoff.configure(text=f"Práh pro přiřazení os   {threshold.get():.0f} %")
-        label(body, "Spouštění aplikace", bold=True).pack(fill="x", pady=(0, 4))
+        refresh_cutoff()
+        label(body, tr("Spouštění aplikace", "Startup"), bold=True).pack(fill="x", pady=(0, 4))
         try:
             startup_enabled = is_enabled()
         except OSError as error:
             startup_enabled = None
             label(body, str(error), color=WARN, wraplength=345, justify="left").pack(fill="x", pady=(0, 10))
         startup = tk.BooleanVar(value=bool(startup_enabled))
-        ttk.Checkbutton(body, text="Spustit se systémem", variable=startup,
+        ttk.Checkbutton(body, text=tr("Spustit se systémem", "Start at sign-in"), variable=startup,
                         state="disabled" if startup_enabled is None else "normal").pack(anchor="w", pady=(0, 5))
         restore_initial = self.startup_profile.restore_on_login()
         restore = tk.BooleanVar(value=restore_initial)
-        ttk.Checkbutton(body, text="Při přihlášení aktivovat poslední profil", variable=restore).pack(anchor="w", pady=(0, 14))
+        ttk.Checkbutton(body, text=tr("Při přihlášení aktivovat poslední profil",
+                                      "Activate the last used profile at sign-in"),
+                        variable=restore).pack(anchor="w", pady=(0, 14))
+
+        labels = (tr("Podle systému", "System default"), "Čeština", "English")
+        language_initial = read_language(self.state_directory)
+        label(body, tr("Jazyk aplikace", "App language"), bold=True).pack(fill="x")
+        language_picker = ttk.Combobox(body, values=labels, state="readonly")
+        language_picker.current(LANGUAGE_CHOICES.index(language_initial))
+        language_picker.pack(fill="x", pady=(3, 4))
+        label(body, tr("Změna se projeví po příštím spuštění Profileru.",
+                       "The language changes the next time Profiler starts."), color=MUTED,
+              wraplength=345, justify="left").pack(fill="x", pady=(0, 14))
 
         def apply():
             if self.profile is not profile:
                 window.destroy()
                 return
             title = name.get().strip()
+            settings_title = tr("Nastavení profilu", "Profile settings")
             if not title or len(title) > 100:
-                messagebox.showerror("Nastavení profilu", "Zadej název o délce 1 až 100 znaků.", parent=window)
+                messagebox.showerror(settings_title, tr("Zadej název o délce 1 až 100 znaků.",
+                                                        "Enter a name from 1 to 100 characters."), parent=window)
                 return
             modes = tuple(mode for mode, variable in enabled.items() if variable.get())
             if not modes:
-                messagebox.showerror("Nastavení profilu", "Ponech zapnutý alespoň jeden režim.", parent=window)
+                messagebox.showerror(settings_title, tr("Ponech zapnutý alespoň jeden režim.",
+                                                        "Keep at least one mode enabled."), parent=window)
                 return
             cutoff_percent = threshold.get()
             cutoff_value = profile.threshold if cutoff_percent == profile.threshold * 100 else round(cutoff_percent) / 100
@@ -612,23 +654,31 @@ class Profiler:
                               automatic=mode_auto.get(), enabled_modes=modes)
             if conflict := updated.conflicting_axis_layer():
                 mode_name = updated.layer_name(conflict)
-                messagebox.showerror("Nastavení profilu", f"V režimu {mode_name} vede více vstupů na stejnou virtuální osu.",
-                                     parent=window)
+                text = tr("V režimu {mode} vede více vstupů na stejnou virtuální osu.",
+                          "More than one input is assigned to the same virtual axis in mode {mode}.")
+                messagebox.showerror(settings_title, text.format(mode=mode_name), parent=window)
                 return
             if startup_enabled is not None and startup.get() != startup_enabled:
                 try:
                     set_enabled(startup.get())
                 except OSError as error:
-                    messagebox.showerror("Spuštění se systémem", str(error), parent=window)
+                    messagebox.showerror(tr("Spuštění se systémem", "Start at sign-in"), str(error), parent=window)
                     return
             if restore.get() != restore_initial:
                 try:
                     self.startup_profile.set_restore_on_login(restore.get())
                 except OSError as error:
-                    messagebox.showerror("Aktivace profilu při přihlášení", str(error), parent=window)
+                    messagebox.showerror(tr("Aktivace profilu při přihlášení", "Activate profile at sign-in"), str(error), parent=window)
                     return
                 if not restore.get():
                     self.restore_pending = False
+            preference = LANGUAGE_CHOICES[language_picker.current()]
+            if preference != language_initial:
+                try:
+                    write_language(self.state_directory, preference)
+                except OSError as error:
+                    messagebox.showerror(tr("Jazyk aplikace", "App language"), str(error), parent=window)
+                    return
             resume = self.output_active() and profile.active_layers != updated.active_layers
             if resume:
                 self.stop_output()
@@ -648,28 +698,31 @@ class Profiler:
             if resume:
                 self.activate_profile()
 
-        ttk.Button(body, text="Potvrdit", style="Accent.TButton", command=apply).pack(side="right")
-        ttk.Button(body, text="Zrušit", command=window.destroy).pack(side="right", padx=(0, 7))
+        ttk.Button(body, text=tr("Potvrdit", "Apply"), style="Accent.TButton", command=apply).pack(side="right")
+        ttk.Button(body, text=tr("Zrušit", "Cancel"), command=window.destroy).pack(side="right", padx=(0, 7))
         window.bind("<Return>", lambda _event: apply())
         entry.select_range(0, "end")
         entry.focus_set()
 
     def axis_settings(self, selected=None):
         layer = self.layer
-        window, body = self.open_dialog("Výstup os", 495)
-        label(body, "Výstup os", size=15, bold=True).pack(fill="x")
+        window, body = self.open_dialog(tr("Výstup os", "Axis output"), 495)
+        label(body, tr("Výstup os", "Axis output"), size=15, bold=True).pack(fill="x")
         label(body, self.profile.layer_name(layer), color=MUTED).pack(fill="x", pady=(2, 12))
         mapping = ttk.Frame(body)
         mapping.pack(fill="x")
         mapping.columnconfigure(1, weight=1)
-        screen_to_target = {"Původní vstup / klávesy": "", "Nativní osa X52 Pro": NATIVE_AXIS}
+        screen_to_target = {
+            tr("Původní vstup / klávesy", "Original input / keys"): "",
+            tr("Nativní osa X52 Pro", "Native X52 Pro axis"): NATIVE_AXIS,
+        }
         if layer.endswith("+"):
-            screen_to_target = {"Převzít ze základního režimu": None} | screen_to_target
-        screen_to_target.update({f"Virtuální osa {axis}": axis for axis in VIRTUAL_AXES})
+            screen_to_target = {tr("Převzít ze základního režimu", "Inherit from the base mode"): None} | screen_to_target
+        screen_to_target.update({tr(f"Virtuální osa {axis}", f"Virtual axis {axis}"): axis for axis in VIRTUAL_AXES})
         target_to_screen = {target: choice for choice, target in screen_to_target.items()}
         combos = {}
         label(mapping, "Vstup X52 Pro", color=MUTED, bold=True).grid(row=0, column=0, sticky="w")
-        label(mapping, "Výstup", color=MUTED, bold=True).grid(row=0, column=1, sticky="w")
+        label(mapping, tr("Výstup", "Output"), color=MUTED, bold=True).grid(row=0, column=1, sticky="w")
         for index, axis in enumerate(AXES, 1):
             label(mapping, AXIS_LABELS[axis], bold=axis in ("MicroX", "MicroY")).grid(
                 row=index, column=0, sticky="w", padx=(0, 20))
@@ -678,13 +731,18 @@ class Profiler:
             control.set(target_to_screen[saved])
             control.grid(row=index, column=1, sticky="ew", pady=2)
             combos[axis] = control
-        driver = "vJoy se zařízením č. 1" if sys.platform == "win32" else "virtuální joystick uinput"
-        label(body, f"Nativní osy vybírej ve hře na X52 Pro. Virtuální osy předává hře {driver}.",
+        driver = (tr("vJoy se zařízením č. 1", "vJoy device 1") if sys.platform == "win32"
+                  else tr("virtuální joystick uinput", "the uinput virtual joystick"))
+        label(body, tr("Nativní osy vybírej ve hře na X52 Pro. Virtuální osy předává hře {driver}.",
+                       "Select native axes on the X52 Pro in the game. Virtual axes are available on {driver}.")
+              .format(driver=driver),
               color=MUTED, wraplength=445, justify="left").pack(fill="x", pady=(10, 12))
 
         def apply():
             if self.system_busy:
-                messagebox.showinfo("Výstup os", "Počkej na dokončení změny zařízení.", parent=window)
+                messagebox.showinfo(tr("Výstup os", "Axis output"),
+                                    tr("Počkej na dokončení změny zařízení.", "Wait for the device change to finish."),
+                                    parent=window)
                 return
             chosen = {axis: screen_to_target[control.get()] for axis, control in combos.items()}
             shifted = layer.endswith("+")
@@ -692,7 +750,9 @@ class Profiler:
             updated = replace(self.profile, axis_routes=self.profile.axis_routes | {layer: routes})
             if candidate := updated.conflicting_axis_layer():
                 name = updated.layer_name(candidate)
-                messagebox.showerror("Výstup os", f"V režimu {name} je jedna výstupní osa zvolená vícekrát.",
+                messagebox.showerror(tr("Výstup os", "Axis output"),
+                                     tr("V režimu {name} je jedna výstupní osa zvolená vícekrát.",
+                                        "An output axis is assigned more than once in mode {name}.").format(name=name),
                                      parent=window)
                 return
             current = self.profile.axis_routes[layer] if shifted else self.profile.routes_for(layer)
@@ -705,12 +765,12 @@ class Profiler:
             if resume:
                 self.activate_profile()
 
-        ttk.Button(body, text="Potvrdit", style="Accent.TButton", command=apply).pack(side="right")
-        ttk.Button(body, text="Zrušit", command=window.destroy).pack(side="right", padx=(0, 7))
+        ttk.Button(body, text=tr("Potvrdit", "Apply"), style="Accent.TButton", command=apply).pack(side="right")
+        ttk.Button(body, text=tr("Zrušit", "Cancel"), command=window.destroy).pack(side="right", padx=(0, 7))
         if selected in combos:
             combos[selected].focus_set()
 
-    def system_action(self, action, success, progress):
+    def system_action(self, action, success, progress, *, failure=None):
         if self.system_busy:
             return
         self.system_busy = True
@@ -734,6 +794,8 @@ class Profiler:
             self.system_busy = False
             if error is None:
                 success()
+            elif failure is not None:
+                failure(error)
             else:
                 self.show_window()
                 self.report(str(error), warning=True)
@@ -742,10 +804,12 @@ class Profiler:
         self.root.after(80, complete)
 
     def device_settings(self):
-        window, body = self.open_dialog("Osy a zařízení", 560)
-        label(body, "Aktuální osy X52 Pro", size=15, bold=True).pack(fill="x", pady=(0, 7))
+        window, body = self.open_dialog(tr("Osy a zařízení", "Axes and devices"), 560)
+        label(body, tr("Aktuální osy X52 Pro", "Live X52 Pro axes"), size=15, bold=True).pack(fill="x", pady=(0, 7))
         table = ttk.Treeview(body, columns=("axis", "code", "value"), show="headings", height=10)
-        for key, title, width in (("axis", "Rozpoznaná osa", 235), ("code", "Vstup", 110), ("value", "Poloha", 100)):
+        for key, title, width in (("axis", tr("Rozpoznaná osa", "Detected axis"), 235),
+                                  ("code", tr("Vstup", "Input"), 110),
+                                  ("value", tr("Poloha", "Position"), 100)):
             table.heading(key, text=title, anchor="w")
             table.column(key, width=width, anchor="w")
         table.pack(fill="x")
@@ -755,7 +819,7 @@ class Profiler:
         display.pack(fill="x", pady=(3, 10))
 
         if self.native_backend is not None:
-            label(body, "Nativní mapování ve Windows", size=12, bold=True).pack(fill="x")
+            label(body, tr("Nativní mapování ve Windows", "Native mapping on Windows"), size=12, bold=True).pack(fill="x")
             detail = label(body, color=MUTED, wraplength=515, justify="left")
             detail.pack(fill="x", pady=(5, 7))
             backup = self.state_directory / "x52-pro-native-axes-backup.json"
@@ -767,30 +831,41 @@ class Profiler:
                     mapping = self.native_backend.native_mapping_status(backup)
                     mouse = self.native_backend.x52_mouse_status()
                 except OSError as error:
-                    detail.configure(text=f"Stav zařízení · {error}", fg=WARN)
+                    detail.configure(text=tr(f"Stav zařízení · {error}", f"Device status · {error}"), fg=WARN)
                     return
-                states = {"installed": "Nativní mapování je nainstalované", "partial": "Ve Windows je jiné mapování",
-                          "not-installed": "Nativní mapování zatím není nainstalované"}
-                pointer = {"enabled": "Saitek myš je zapnutá", "disabled": "Saitek myš je vypnutá",
-                           "missing": "Saitek myš nebyla nalezena", "unavailable": "Saitek myš hlásí chybu zařízení"}
+                states = {
+                    "installed": tr("Nativní mapování je nainstalované", "Native mapping is installed"),
+                    "partial": tr("Ve Windows je jiné mapování", "Windows is using a different mapping"),
+                    "not-installed": tr("Nativní mapování zatím není nainstalované", "Native mapping is not installed"),
+                }
+                pointer = {
+                    "enabled": tr("Saitek myš je zapnutá", "The Saitek mouse is enabled"),
+                    "disabled": tr("Saitek myš je vypnutá", "The Saitek mouse is disabled"),
+                    "missing": tr("Saitek myš nebyla nalezena", "The Saitek mouse was not found"),
+                    "unavailable": tr("Saitek myš hlásí chybu zařízení", "The Saitek mouse reports a device error"),
+                }
                 can_restore = backup.is_file()
                 status = f"{states.get(mapping, mapping)}. {pointer.get(mouse, mouse)}."
                 if not can_restore:
-                    status += " Obnovení mapování vyžaduje zálohu původních os."
+                    status += tr(" Obnovení mapování vyžaduje zálohu původních os.",
+                                 " Restoring the mapping requires a backup of the original axes.")
                 detail.configure(text=status, fg=MUTED)
                 install.configure(state="disabled" if mapping == "installed" else "normal")
                 restore.configure(state="normal" if can_restore else "disabled")
-                mouse_button.configure(text="Obnovit myš" if mouse == "disabled" else "Vypnout myš",
+                mouse_button.configure(text=tr("Obnovit myš", "Restore mouse") if mouse == "disabled" else tr("Vypnout myš", "Disable mouse"),
                                        state="normal" if mouse in ("enabled", "disabled") else "disabled",
                                        command=lambda: change_mouse(mouse == "disabled"))
 
             def change_mapping(restore_mapping):
                 if self.system_busy:
                     return
-                title = "Obnovit mapování" if restore_mapping else "Nainstalovat nativní osy"
-                text = ("Vrátit původní mapování X52 Pro ze zálohy?"
-                        if restore_mapping else "Použít mapování pro X52 Pro z přiloženého instalátoru? "
-                        "Původní hodnoty se zálohují. Ve hrách s limitem os může zmizet fyzická osa směru.")
+                title = tr("Obnovit mapování", "Restore mapping") if restore_mapping else tr("Nainstalovat nativní osy", "Install native axes")
+                text = (tr("Vrátit původní mapování X52 Pro ze zálohy?", "Restore the original X52 Pro mapping from the backup?")
+                        if restore_mapping else tr(
+                            "Použít mapování pro X52 Pro z přiloženého instalátoru? Původní hodnoty se zálohují. "
+                            "Ve hrách s limitem os může zmizet fyzická osa směru.",
+                            "Install the bundled X52 Pro mapping? The current mapping will be backed up. "
+                            "Games with an axis limit may no longer list the physical rudder axis."))
                 if not messagebox.askyesno(title, text, parent=window):
                     return
                 self.stop_output()
@@ -798,11 +873,12 @@ class Profiler:
                           else self.native_backend.install_native_mapping)
 
                 def done():
-                    self.report("Mapování bylo změněné. Znovu připoj X52 Pro a spusť hru znovu.")
+                    self.report(tr("Mapování bylo změněné. Znovu připoj X52 Pro a spusť hru znovu.",
+                                   "Mapping updated. Reconnect the X52 Pro and restart the game."))
                     if window.winfo_exists():
                         show_mapping()
 
-                self.system_action(lambda: action(backup), done, "Měním nativní mapování X52 Pro…")
+                self.system_action(lambda: action(backup), done, tr("Měním nativní mapování X52 Pro…", "Updating the native X52 Pro mapping…"))
 
             def change_mouse(enable):
                 if self.system_busy:
@@ -811,18 +887,20 @@ class Profiler:
                     self.stop_output()
 
                 def done():
-                    self.report("Saitek myš je obnovená." if enable else "Emulovaná myš microsticku je vypnutá.")
+                    self.report(tr("Saitek myš je obnovená.", "The Saitek mouse was restored.") if enable
+                                else tr("Emulovaná myš microsticku je vypnutá.",
+                                        "Microstick mouse emulation is disabled."))
                     if window.winfo_exists():
                         show_mapping()
 
                 self.system_action(lambda: self.native_backend.set_x52_mouse_enabled(enable), done,
-                                   "Měním emulovanou myš Saitek…")
+                                   tr("Měním emulovanou myš Saitek…", "Updating the emulated Saitek mouse…"))
 
-            install = ttk.Button(buttons, text="Nainstalovat nativní osy", command=lambda: change_mapping(False))
+            install = ttk.Button(buttons, text=tr("Nainstalovat nativní osy", "Install native axes"), command=lambda: change_mapping(False))
             install.pack(side="left")
-            restore = ttk.Button(buttons, text="Obnovit mapování", command=lambda: change_mapping(True))
+            restore = ttk.Button(buttons, text=tr("Obnovit mapování", "Restore mapping"), command=lambda: change_mapping(True))
             restore.pack(side="left", padx=6)
-            mouse_button = ttk.Button(buttons, text="Vypnout myš")
+            mouse_button = ttk.Button(buttons, text=tr("Vypnout myš", "Disable mouse"))
             mouse_button.pack(side="right")
             show_mapping()
 
@@ -837,12 +915,23 @@ class Profiler:
                     table.insert("", "end", iid=axis)
             for axis in order:
                 table.item(axis, values=(AXIS_LABELS[axis], axis, f"{axes[axis]:+.3f}"))
-            live.configure(text=f"Windows / DirectInput · {len(order)} os" if sys.platform == "win32" and order
-                           else f"Linux / evdev · {len(order)} os" if order else "Připoj X52 Pro pro výpis os.")
-            display.configure(text=f"Displej X52 Pro · {self.display_status}")
+            backend = "Windows / DirectInput" if sys.platform == "win32" else "Linux / evdev"
+            live.configure(text=tr("{backend} · {count} os", "{backend} · {count} axes")
+                           .format(backend=backend, count=len(order)) if order
+                           else tr("Připoj X52 Pro pro výpis os.", "Connect the X52 Pro to list its axes."))
+            display.configure(text=tr(f"Displej X52 Pro · {self.display_status}", f"X52 Pro display · {self.display_status}"))
             window.after(120, update_rows)
 
-        ttk.Button(body, text="Zavřít", command=window.destroy).pack(side="right", pady=(6, 0))
+        if self.native_backend is not None:
+            def driver_settings():
+                from .driver_dialog import open_driver_settings
+
+                window.destroy()
+                open_driver_settings(self)
+
+            ttk.Button(body, text=tr("Ovladač X52 Pro…", "X52 Pro driver…"), command=driver_settings).pack(
+                side="left", pady=(6, 0))
+        ttk.Button(body, text=tr("Zavřít", "Close"), command=window.destroy).pack(side="right", pady=(6, 0))
         update_rows()
 
     def control_selection(self):
@@ -859,14 +948,15 @@ class Profiler:
     def edit_binding(self, control):
         profile = self.profile
         if profile.pinkie and control == "b6" or self.automatic() and control in ("b28", "b29", "b30"):
-            self.report("Ovladač teď přepíná vrstvy. Jeho chování změníš v nastavení.", warning=True)
+            self.report(tr("Ovladač teď přepíná vrstvy. Jeho chování změníš v nastavení.",
+                           "This control switches layers. You can change its behavior in Settings."), warning=True)
             return
         layer = self.layer
         source = control[1:-1] if control.startswith("a") else None
         if source in profile.routes_for(layer):
             self.axis_settings(source)
             return
-        window, body = self.open_dialog("Přiřazení ovladače", 490)
+        window, body = self.open_dialog(tr("Přiřazení ovladače", "Control binding"), 490)
         current = profile.binding(layer, control) or Binding(())
         command = tk.StringVar(value=" + ".join(current.keys))
         description = tk.StringVar(value=current.label)
@@ -877,24 +967,24 @@ class Profiler:
         actions.pack(fill="x", pady=(0, 12))
         shortcut_tab = ttk.Frame(actions, padding=10)
         macro_tab = ttk.Frame(actions, padding=10)
-        actions.add(shortcut_tab, text="Klávesová zkratka")
-        actions.add(macro_tab, text="Časované klávesy")
+        actions.add(shortcut_tab, text=tr("Klávesová zkratka", "Keyboard shortcut"))
+        actions.add(macro_tab, text=tr("Časované klávesy", "Timed keys"))
 
-        label(shortcut_tab, "Klávesy · např. Ctrl + Shift + F", bold=True).pack(fill="x")
+        label(shortcut_tab, tr("Klávesy · např. Ctrl + Shift + F", "Keys · e.g. Ctrl + Shift + F"), bold=True).pack(fill="x")
         sequence = ttk.Entry(shortcut_tab, textvariable=command)
         sequence.pack(fill="x", pady=(3, 8))
         shortcut_tools = ttk.Frame(shortcut_tab)
         shortcut_tools.pack(fill="x")
-        ttk.Button(shortcut_tools, text="Zachytit zkratku…",
+        ttk.Button(shortcut_tools, text=tr("Zachytit zkratku…", "Record shortcut…"),
                    command=lambda: capture_keys(window, lambda keys: command.set(" + ".join(keys)))).pack(side="left")
         key_picker = ttk.Combobox(shortcut_tools, state="readonly", values=list(KEYS), width=16)
-        key_picker.set("Přidat klávesu…")
+        key_picker.set(tr("Přidat klávesu…", "Add a key…"))
         key_picker.pack(side="left", padx=(8, 0))
 
         def append_key(_event):
             value = command.get().strip()
             command.set(f"{value} + {key_picker.get()}" if value else key_picker.get())
-            key_picker.set("Přidat klávesu…")
+            key_picker.set(tr("Přidat klávesu…", "Add a key…"))
 
         key_picker.bind("<<ComboboxSelected>>", append_key)
 
@@ -907,12 +997,15 @@ class Profiler:
             nonlocal macro
             macro = value
             if macro is None:
-                macro_summary.configure(text="Přidej akce pro stisk, držení nebo puštění.")
-                macro_button.configure(text="Vytvořit makro…")
+                macro_summary.configure(text=tr("Přidej akce pro stisk, držení nebo puštění.",
+                                               "Add actions for pressing, holding, or releasing the control."))
+                macro_button.configure(text=tr("Vytvořit makro…", "Create macro…"))
             else:
-                macro_summary.configure(text=f"Počet kroků · Stisk {len(macro.press)} · Držení {len(macro.repeat)}"
-                                             f" · Puštění {len(macro.release)}")
-                macro_button.configure(text="Zobrazit a upravit makro…")
+                summary = tr("Počet kroků · Stisk {press} · Držení {hold} · Puštění {release}",
+                             "Steps · Press {press} · Hold {hold} · Release {release}")
+                macro_summary.configure(text=summary.format(press=len(macro.press), hold=len(macro.repeat),
+                                                            release=len(macro.release)))
+                macro_button.configure(text=tr("Zobrazit a upravit makro…", "View and edit macro…"))
 
         macro_button.configure(command=lambda: open_macro_editor(window, macro, draft_macro))
         draft_macro(macro)
@@ -920,8 +1013,8 @@ class Profiler:
             actions.select(macro_tab)
         elif current.wheel:
             wheel_tab = ttk.Frame(actions, padding=10)
-            actions.add(wheel_tab, text="Rolování")
-            label(wheel_tab, "Rolování nahoru" if current.wheel > 0 else "Rolování dolů").pack(fill="x")
+            actions.add(wheel_tab, text=tr("Rolování", "Scrolling"))
+            label(wheel_tab, tr("Rolování nahoru", "Scroll up") if current.wheel > 0 else tr("Rolování dolů", "Scroll down")).pack(fill="x")
             actions.select(wheel_tab)
 
         label(body, "Popis akce", bold=True).pack(fill="x")
@@ -933,14 +1026,18 @@ class Profiler:
                 return
             text = description.get().strip()
             if len(text) > 120:
-                messagebox.showerror("Přiřazení ovladače", "Popis může mít nejvýše 120 znaků.", parent=window)
+                messagebox.showerror(tr("Přiřazení ovladače", "Control binding"),
+                                     tr("Popis může mít nejvýše 120 znaků.",
+                                        "The description can be up to 120 characters long."), parent=window)
                 return
             selected = actions.select()
             if selected == str(shortcut_tab):
                 names = {name.casefold(): name for name in KEYS}
                 keys = tuple(names.get(part.strip().casefold()) for part in command.get().split("+"))
                 if len(keys) > 8 or None in keys or len(set(keys)) != len(keys):
-                    messagebox.showerror("Klávesová zkratka", "Vyber 1 až 8 různých kláves.", parent=window)
+                    messagebox.showerror(tr("Klávesová zkratka", "Keyboard shortcut"),
+                                         tr("Vyber 1 až 8 různých kláves.", "Select 1 to 8 different keys."),
+                                         parent=window)
                     return
                 binding = Binding(keys, text)
             elif selected == str(macro_tab):
@@ -955,8 +1052,8 @@ class Profiler:
                 self.edited()
             window.destroy()
 
-        ttk.Button(body, text="Potvrdit", style="Accent.TButton", command=apply).pack(side="right")
-        ttk.Button(body, text="Zrušit", command=window.destroy).pack(side="right", padx=(0, 7))
+        ttk.Button(body, text=tr("Potvrdit", "Apply"), style="Accent.TButton", command=apply).pack(side="right")
+        ttk.Button(body, text=tr("Zrušit", "Cancel"), command=window.destroy).pack(side="right", padx=(0, 7))
         window.bind("<Return>", lambda _event: apply())
         if macro:
             macro_button.focus_set()
@@ -975,10 +1072,11 @@ class Profiler:
         if self.layer.endswith("+") and self.profile.bindings[self.layer[0]].get(control):
             if mapping.get(control) == Binding(()):
                 mapping.pop(control)
-                self.report("Vrstva Pinkie znovu používá základní přiřazení.")
+                self.report(tr("Vrstva Pinkie znovu používá základní přiřazení.", "The Pinkie layer now inherits the base binding again."))
             else:
                 mapping[control] = Binding(())
-                self.report("Přiřazení je vypnuté v této vrstvě. Dalším odebráním obnovíš převzetí.")
+                self.report(tr("Přiřazení je vypnuté v této vrstvě. Dalším odebráním obnovíš převzetí.",
+                               "The binding is disabled in this layer. Remove it again to restore inheritance."))
             self.edited()
         elif control in mapping:
             mapping.pop(control)
@@ -987,15 +1085,15 @@ class Profiler:
     def start_capture(self):
         if self.capture:
             self.capture = None
-            self.detect.configure(text="Zachytit ovladač")
-            self.report("Zachytávání skončilo.")
+            self.detect.configure(text=tr("Zachytit ovladač", "Detect control"))
+            self.report(tr("Zachytávání skončilo.", "Control detection ended."))
             return
         if self.joystick is None:
-            self.report("Nejdřív připoj X52 Pro.", warning=True)
+            self.report(tr("Nejdřív připoj X52 Pro.", "Connect the X52 Pro first."), warning=True)
             return
         self.capture = time.monotonic() + 12
-        self.detect.configure(text="Zrušit zachytávání")
-        self.report("Stiskni tlačítko, vychyl osu nebo použij klobouček.")
+        self.detect.configure(text=tr("Zrušit zachytávání", "Cancel detection"))
+        self.report(tr("Stiskni tlačítko, vychyl osu nebo použij klobouček.", "Press a button, move an axis, or use a hat switch."))
 
     @staticmethod
     def pressed_control(rising, priority):
@@ -1025,7 +1123,7 @@ class Profiler:
         if control is None:
             return
         self.capture = None
-        self.detect.configure(text="Zachytit ovladač")
+        self.detect.configure(text=tr("Zachytit ovladač", "Detect control"))
         self.assigned_only.set(False)
         self.filter.set("")
         if control.startswith("a") and control[1:-1] in self.profile.routes_for(self.layer):
@@ -1043,7 +1141,7 @@ class Profiler:
             return
         if self.output_active():
             self.stop_output()
-            self.report("Výstup profilu je vypnutý.")
+            self.report(tr("Výstup profilu je vypnutý.", "Profile output is disabled."))
             return
         self.activate_profile()
 
@@ -1056,56 +1154,60 @@ class Profiler:
             self.report(text, warning=True)
 
         if self.joystick is None:
-            failed("Připoj X52 Pro, potom aktivuj profil.")
+            failed(tr("Připoj X52 Pro, potom aktivuj profil.", "Connect the X52 Pro, then activate the profile."))
             return
         if self.native_backend is not None and self.profile.uses_micro_axes():
             try:
                 mouse = self.native_backend.x52_mouse_status()
             except OSError as error:
-                failed(f"Stav emulované myši · {error}")
+                failed(tr(f"Stav emulované myši · {error}", f"Emulated mouse status · {error}"))
                 return
             if mouse == "enabled":
                 if background:
-                    failed("Profil při přihlášení potřebuje vypnout myš Saitek. Aktivuj ho ručně a potvrď změnu.")
+                    failed(tr("Profil při přihlášení potřebuje vypnout myš Saitek. Aktivuj ho ručně a potvrď změnu.",
+                              "This profile needs the Saitek mouse disabled. Activate it manually and confirm the change."))
                     return
                 self.show_window()
                 self.system_action(lambda: self.native_backend.set_x52_mouse_enabled(False), self.start_output,
-                                   "Vypínám emulovanou myš microsticku. Windows může požádat o potvrzení.")
+                                   tr("Vypínám emulovanou myš microsticku. Windows může požádat o potvrzení.",
+                                      "Disabling microstick mouse emulation. Windows may prompt for confirmation."))
                 return
             if mouse == "unavailable":
-                failed("Saitek myš hlásí chybu zařízení. Zkontroluj stav v Osy a zařízení.")
+                failed(tr("Saitek myš hlásí chybu zařízení. Zkontroluj stav v Osy a zařízení.",
+                          "The Saitek mouse reports a device error. Check its status in Axes and devices."))
                 return
         self.start_output()
 
     def start_output(self):
         if self.joystick is None:
-            self.report("Připoj X52 Pro a znovu aktivuj profil.", warning=True)
+            self.report(tr("Připoj X52 Pro a znovu aktivuj profil.", "Connect the X52 Pro and activate the profile again."), warning=True)
             return
         errors = []
         try:
             self.engine.keyboard = self.keyboard_type()
         except OSError as error:
-            errors.append(f"Klávesy · {error}")
+            errors.append(tr(f"Klávesy · {error}", f"Keys · {error}"))
         targets = {target for layer in self.profile.active_layers
                    for target in self.profile.virtual_routes_for(layer).values()}
         native_axes = {source for layer in self.profile.active_layers
                        for source, target in self.profile.routes_for(layer).items() if target == NATIVE_AXIS}
         self.native_active = bool(native_axes & self.latest_axes.keys())
         if missing := native_axes - self.latest_axes.keys():
-            errors.append("Nedostupné nativní osy · " + ", ".join(AXIS_LABELS[axis] for axis in sorted(missing)))
+            errors.append(tr("Nedostupné nativní osy · ", "Unavailable native axes · ") + ", ".join(AXIS_LABELS[axis] for axis in sorted(missing)))
         if targets and self.virtual_axes_type is not None:
             try:
                 self.virtual_axes = self.virtual_axes_type(axis_names=targets)
             except OSError as error:
-                errors.append(f"Virtuální osy · {error}")
+                errors.append(tr(f"Virtuální osy · {error}", f"Virtual axes · {error}"))
         if errors:
             self.report(" | ".join(errors), warning=True)
         if not self.output_active():
             return
         self.output_ready = time.monotonic() + 0.35
-        self.activate.configure(text="Deaktivovat")
+        self.activate.configure(text=tr("Deaktivovat", "Deactivate"))
         if not errors:
-            self.report("Profil je aktivní. Přepni do hry a nech toto okno otevřené nebo minimalizované.")
+            self.report(tr("Profil je aktivní. Přepni do hry a nech toto okno otevřené nebo minimalizované.",
+                           "The profile is active. Switch to the game and leave this window open or minimized."))
         self.refresh_tray()
         self.remember_active_profile()
 
@@ -1114,7 +1216,7 @@ class Profiler:
             try:
                 self.startup_profile.remember(self.path)
             except OSError as error:
-                self.report(f"Uložení posledního používaného profilu · {error}", warning=True)
+                self.report(tr(f"Uložení posledního používaného profilu · {error}", f"Saving the last used profile · {error}"), warning=True)
 
     def display_control_label(self, layer, previous):
         active = self.engine.active
@@ -1158,7 +1260,7 @@ class Profiler:
                                                control=self.display_control_label(layer, previous),
                                                hid_path=getattr(self.joystick, "hid_path", None))
             if changed:
-                self.display_status = "Čekám na potvrzení displeje…"
+                self.display_status = tr("Čekám na potvrzení displeje…", "Waiting for display confirmation…")
             warning = self.display.refresh()
         except OSError as error:
             self.display_status = str(error)
@@ -1167,7 +1269,7 @@ class Profiler:
             if warning or shown is not None:
                 self.display_status = warning or shown
             elif self.display_status == self.profile.name:
-                self.display_status = "Vyber stránku Black Adders Profiler na displeji."
+                self.display_status = tr("Vyber stránku Black Adders Profiler na displeji.", "Select the Black Adders Profiler page on the display.")
 
     def clear_display(self):
         self.display_controls.clear()
@@ -1176,7 +1278,7 @@ class Profiler:
                 self.display.set_profile(None)
             except OSError:
                 pass
-        self.display_status = "Displej se připojí při aktivaci profilu."
+        self.display_status = tr("Displej se připojí při aktivaci profilu.", "The display connects when a profile is activated.")
 
     def close_virtual_axes(self):
         if self.virtual_axes is not None:
@@ -1189,18 +1291,18 @@ class Profiler:
         try:
             self.engine.close()
         except OSError as error:
-            self.report(f"Uvolnění kláves: {error}", warning=True)
+            self.report(tr(f"Uvolnění kláves: {error}", f"Releasing keys · {error}"), warning=True)
         try:
             self.close_virtual_axes()
         except OSError as error:
-            self.report(f"Uvolnění virtuálních os: {error}", warning=True)
-        self.activate.configure(text="Aktivovat")
+            self.report(tr(f"Uvolnění virtuálních os: {error}", f"Releasing virtual axes · {error}"), warning=True)
+        self.activate.configure(text=tr("Aktivovat", "Activate"))
         self.refresh_tray()
 
     def refresh_monitor(self, buttons, axes, hats, previous):
         if self.joystick is not None:
             mode = self.engine.layer or self.manual_mode
-            armed = " · aktivní" if self.output_active() else ""
+            armed = tr(" · aktivní", " · active") if self.output_active() else ""
             self.live_mode.configure(text=f"{self.profile.layer_name(mode)}{armed}", fg=ACCENT)
         for axis, (bar, label_value) in self.axis_values.items():
             value = axes.get(axis)
@@ -1208,7 +1310,7 @@ class Profiler:
             label_value.configure(text=f"{value:+.2f}" if value is not None else "–")
         shown = " ".join(f"B{button:02}" for button in sorted(buttons)) or "–"
         pov = DIRECTION_LABELS.get(hats[0], "–") if hats else "–"
-        self.live_buttons.configure(text=f"Tlačítka   {shown}\nPOV 1      {pov}")
+        self.live_buttons.configure(text=tr(f"Tlačítka   {shown}\nPOV 1      {pov}", f"Buttons   {shown}\nPOV 1     {pov}"))
         for control in previous ^ self.engine.active:
             if self.tree.exists(control):
                 binding = self.profile.binding(self.layer, control)
@@ -1224,16 +1326,17 @@ class Profiler:
             try:
                 self.joystick = self.joystick_type.open()
             except OSError as error:
-                self.connection.configure(text="Vstup nedostupný", fg=WARN)
+                self.connection.configure(text=tr("Vstup nedostupný", "Input unavailable"), fg=WARN)
                 self.live_mode.configure(text=str(error), fg=WARN)
             else:
-                self.connection.configure(text="X52 Pro připojený" if self.joystick else "X52 Pro odpojený",
+                self.connection.configure(text=tr("X52 Pro připojený", "X52 Pro connected") if self.joystick
+                                          else tr("X52 Pro odpojený", "X52 Pro disconnected"),
                                           fg=ACCENT if self.joystick else MUTED)
                 if not self.joystick:
-                    self.live_mode.configure(text="Připoj X52 Pro přes USB.", fg=MUTED)
+                    self.live_mode.configure(text=tr("Připoj X52 Pro přes USB.", "Connect the X52 Pro via USB."), fg=MUTED)
         if self.capture and now > self.capture:
             self.start_capture()
-            self.report("Zachytávání vypršelo. Zkus to znovu.", warning=True)
+            self.report(tr("Zachytávání vypršelo. Zkus to znovu.", "Control detection timed out. Try again."), warning=True)
         if self.joystick is not None:
             try:
                 buttons, axes, hats = self.joystick.read()
@@ -1249,7 +1352,7 @@ class Profiler:
                     self.engine.update(self.profile, buttons, axes, hats, self.manual_mode, self.automatic(), send)
                 except OSError as error:
                     self.stop_output()
-                    self.report(f"Výstup profilu: {error}", warning=True)
+                    self.report(tr(f"Výstup profilu: {error}", f"Profile output · {error}"), warning=True)
                 self.follow_layer(previous_layer)
                 if self.restore_pending and not self.system_busy and self.root.grab_current() is None:
                     self.activate_profile(background=True)
@@ -1263,10 +1366,10 @@ class Profiler:
                         except OSError:
                             pass
                         if not self.output_active():
-                            self.activate.configure(text="Aktivovat")
+                            self.activate.configure(text=tr("Aktivovat", "Activate"))
                             self.clear_display()
                             self.refresh_tray()
-                        self.report(f"Virtuální osy · {error}", warning=True)
+                        self.report(tr(f"Virtuální osy · {error}", f"Virtual axes · {error}"), warning=True)
                 if self.output_active():
                     self.update_display(previous)
                 if previous != self.engine.active or now >= self.next_monitor_refresh:
@@ -1293,17 +1396,22 @@ class Profiler:
         self.latest_axes = {}
         self.next_scan = time.monotonic() + 2
         self.capture = None
-        self.detect.configure(text="Zachytit ovladač")
-        self.connection.configure(text="X52 Pro odpojený", fg=MUTED)
-        self.live_mode.configure(text="Připoj X52 Pro přes USB.", fg=MUTED)
+        self.detect.configure(text=tr("Zachytit ovladač", "Detect control"))
+        self.connection.configure(text=tr("X52 Pro odpojený", "X52 Pro disconnected"), fg=MUTED)
+        self.live_mode.configure(text=tr("Připoj X52 Pro přes USB.", "Connect the X52 Pro via USB."), fg=MUTED)
         self.refresh_monitor((), {}, (), previous)
-        self.report(f"Spojení s joystickem skončilo: {error}", warning=True)
+        self.report(tr(f"Spojení s joystickem skončilo: {error}", f"Joystick connection ended · {error}"), warning=True)
 
     def close(self):
+        if self.update_busy:
+            return
         if self.dirty and not self.root.winfo_viewable():
             self.show_window()
         if not self.can_switch():
             return
+        self.shutdown()
+
+    def shutdown(self):
         self.closing = True
         self.stop_output()
         if self.display is not None:
@@ -1322,6 +1430,38 @@ class Profiler:
 
 
 def main():
+    from .single_instance import open_instance
+
+    state_directory = legacy_library_path().parent
+    set_language(read_language(state_directory))
+    localize_controls()
+    if sys.platform != "win32" and not sys.platform.startswith("linux"):
+        _startup_error(tr("Podporované systémy jsou Windows a Linux.", "Windows and Linux are supported."))
+        return
+    try:
+        instance = open_instance(state_directory)
+    except OSError as error:
+        _startup_error(tr("Kontrola spuštěné instance selhala.", "Could not check for a running instance.")
+                       + f"\n\n{error}")
+        return
+    if instance is None:
+        return
+    try:
+        _run_window(instance)
+    finally:
+        instance.close()
+
+
+def _startup_error(message):
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        messagebox.showerror(APP_NAME, message, parent=root)
+    finally:
+        root.destroy()
+
+
+def _run_window(instance):
     global FONT
     at_login = "--autostart" in sys.argv[1:]
     root = tk.Tk()
@@ -1337,18 +1477,13 @@ def main():
         from .virtual_windows import WindowsVirtualAxes
         app = Profiler(root, WindowsJoystick, WindowsKeyboard, WindowsVirtualAxes, native_backend=native_windows,
                        display_open=open_display, tray_type=WindowsTray, at_login=at_login)
-    elif sys.platform.startswith("linux"):
+    else:
         from .mfd import open_display
         from .linux import LinuxJoystick, LinuxKeyboard
         from .tray_linux import LinuxTray
         from .virtual_linux import LinuxVirtualAxes
         app = Profiler(root, LinuxJoystick, LinuxKeyboard, LinuxVirtualAxes,
                        display_open=open_display, tray_type=LinuxTray, at_login=at_login)
-    else:
-        root.withdraw()
-        messagebox.showerror(APP_NAME, "Podporované systémy jsou Windows a Linux.", parent=root)
-        root.destroy()
-        return
     if at_login:
         def show_without_tray():
             if app.tray is None or not app.tray.available:
@@ -1356,4 +1491,20 @@ def main():
 
         # Linux StatusNotifier connects asynchronously while Tk is running.
         root.after(750 if app.tray is not None else 0, show_without_tray)
+
+    def show_on_request():
+        try:
+            requested = instance.take_activation_request()
+        except OSError:
+            app.report(tr("Nepodařilo se přijmout požadavek na otevření okna.",
+                          "Could not receive the request to open this window."), warning=True)
+            return
+        if requested:
+            app.show_window()
+            if dialog := root.grab_current():
+                dialog.winfo_toplevel().lift()
+                dialog.focus_set()
+        root.after(150, show_on_request)
+
+    root.after(150, show_on_request)
     root.mainloop()

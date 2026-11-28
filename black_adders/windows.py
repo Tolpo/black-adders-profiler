@@ -6,6 +6,7 @@ import ctypes as c
 from ctypes import wintypes as w
 from uuid import UUID
 
+from .i18n import tr
 from .keys import KEYS
 
 
@@ -151,7 +152,7 @@ def _device_format(device):
         return 1
 
     enum_objects = _method(device, 4, callback_type, c.c_void_p, w.DWORD)
-    _check(enum_objects(collect, None, 0), "Nelze načíst ovládací prvky")
+    _check(enum_objects(collect, None, 0), tr("Nelze načíst ovládací prvky", "Could not read the controls"))
 
     entries = []
     axes = set()
@@ -189,14 +190,15 @@ def _device_format(device):
             entries.append(_ObjectFormat(None, offset, type_match, 0))
 
     if not entries:
-        raise OSError("DirectInput zpřístupnil zařízení X52 Pro bez ovládacích prvků.")
+        raise OSError(tr("DirectInput zpřístupnil zařízení X52 Pro bez ovládacích prvků.",
+                         "DirectInput detected an X52 Pro with no controls."))
     native_entries = (_ObjectFormat * len(entries))(*entries)
     data_format = _DataFormat(
         c.sizeof(_DataFormat), c.sizeof(_ObjectFormat), 1,  # DIDF_ABSAXIS
         c.sizeof(_JoystickState), len(entries), native_entries,
     )
     set_format = _method(device, 11, c.POINTER(_DataFormat))
-    _check(set_format(c.byref(data_format)), "Nelze nastavit formát vstupu")
+    _check(set_format(c.byref(data_format)), tr("Nelze nastavit formát vstupu", "Could not set the input format"))
 
     read_property = _method(device, 5, c.c_void_p, c.POINTER(_PropertyHeader))
     ranges = {}
@@ -231,7 +233,7 @@ class WindowsJoystick:
         iid = _Guid.from_buffer_copy(UUID("bf798031-483a-4da2-aa99-5d64ed369700").bytes_le)
         interface = c.c_void_p()
         _check(create_direct_input(module, _DI_VERSION, c.byref(iid), c.byref(interface), None),
-               "Inicializace DirectInput selhala")
+               tr("Inicializace DirectInput selhala", "DirectInput initialization failed"))
 
         devices = []
         callback_type = c.WINFUNCTYPE(w.BOOL, c.POINTER(_DeviceInstance), c.c_void_p)
@@ -249,12 +251,13 @@ class WindowsJoystick:
         try:
             enum_devices = _method(interface, 4, w.DWORD, callback_type, c.c_void_p, w.DWORD)
             _check(enum_devices(_DI_GAME_CONTROLLERS, find_device, None, _DI_ATTACHED_ONLY),
-                   "Vyhledávání herních ovladačů selhalo")
+                   tr("Vyhledávání herních ovladačů selhalo", "Game controller detection failed"))
             if not devices:
                 return None
             guid, name = devices[0]
             create_device = _method(interface, 3, c.POINTER(_Guid), c.POINTER(c.c_void_p), c.c_void_p)
-            _check(create_device(c.byref(guid), c.byref(device), None), "Nelze otevřít X52 Pro")
+            _check(create_device(c.byref(guid), c.byref(device), None),
+                   tr("Nelze otevřít X52 Pro", "Could not open the X52 Pro"))
             joystick = cls(device, interface, name)
             # The instance now owns both COM objects.
             device = interface = None
@@ -305,8 +308,9 @@ class WindowsJoystick:
             raise c.WinError(c.get_last_error())
 
         set_cooperative = _method(self._device, 13, w.HWND, w.DWORD)
-        _check(set_cooperative(self._window, _DI_NONEXCLUSIVE_BACKGROUND), "Nelze číst X52 Pro na pozadí")
-        _check(self._acquire(), "Přístup k X52 Pro selhal")
+        _check(set_cooperative(self._window, _DI_NONEXCLUSIVE_BACKGROUND),
+               tr("Nelze číst X52 Pro na pozadí", "Could not read the X52 Pro in the background"))
+        _check(self._acquire(), tr("Přístup k X52 Pro selhal", "Could not access the X52 Pro"))
         if self.hid_path and not self.read()[0].intersection((28, 29, 30)):
             try:
                 self._unfiltered_buttons = _UnfilteredButtons(self.hid_path)
@@ -316,15 +320,16 @@ class WindowsJoystick:
 
     def read(self) -> tuple[frozenset[int], dict[str, float], tuple[str, ...]]:
         if not self._device:
-            raise OSError("Ovladač X52 Pro je zavřený.")
+            raise OSError(tr("Ovladač X52 Pro je zavřený.", "The X52 Pro device is closed."))
 
         result = self._poll()
         if result >= 0:
             result = self._read_state(self._state_size, c.byref(self._state))
         if result < 0:
-            _check(self._acquire(), "X52 Pro je odpojený nebo nedostupný")
-            _check(self._poll(), "Čtení X52 Pro selhalo")
-            _check(self._read_state(self._state_size, c.byref(self._state)), "Čtení X52 Pro selhalo")
+            _check(self._acquire(), tr("X52 Pro je odpojený nebo nedostupný", "The X52 Pro is disconnected or unavailable"))
+            read_error = tr("Čtení X52 Pro selhalo", "Could not read the X52 Pro")
+            _check(self._poll(), read_error)
+            _check(self._read_state(self._state_size, c.byref(self._state)), read_error)
 
         buttons = frozenset(index + 1 for index in self._buttons if self._state.buttons[index] & 0x80)
         axes = {}
@@ -422,7 +427,8 @@ class WindowsKeyboard:
             error = c.get_last_error()
             if error:
                 raise c.WinError(error)
-            raise OSError("Windows odmítl odeslat vstup do aktivní aplikace.")
+            raise OSError(tr("Windows odmítl odeslat vstup do aktivní aplikace.",
+                             "Windows refused to send input to the active application."))
 
     def close(self) -> None:
         error = None

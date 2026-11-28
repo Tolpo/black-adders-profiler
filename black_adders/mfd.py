@@ -11,6 +11,7 @@ import unicodedata
 from uuid import UUID
 
 from . import APP_NAME
+from .i18n import tr
 
 
 _LINE_WIDTH = 16
@@ -53,14 +54,16 @@ def _directoutput():
                 return c.WinDLL(str(path))
             except OSError as exc:
                 error = exc
-    raise OSError('MFD vyžaduje dostupnou knihovnu DirectOutput ovladače Logitech / Saitek.') from error
+    raise OSError(tr('MFD vyžaduje dostupnou knihovnu DirectOutput ovladače Logitech / Saitek.',
+                     'The MFD requires the DirectOutput library from the Logitech / Saitek driver.')) from error
 
 
 def _bind(library, name, *args):
     try:
         call = getattr(library, 'DirectOutput_' + name)
     except AttributeError as exc:
-        raise OSError(f'Rozhraní DirectOutput postrádá funkci {name}.') from exc
+        raise OSError(tr(f'Rozhraní DirectOutput postrádá funkci {name}.',
+                         f'The DirectOutput interface is missing the {name} function.')) from exc
     call.argtypes = args
     call.restype = c.c_int32
     return call
@@ -69,7 +72,7 @@ def _bind(library, name, *args):
 def _check(result, action):
     code = result & 0xFFFFFFFF
     if code & 0x80000000:
-        raise OSError(f'MFD: {action} selhalo (0x{code:08X}).')
+        raise OSError(tr(f'MFD: {action} selhalo (0x{code:08X}).', f'MFD: {action} failed (0x{code:08X}).'))
 
 
 class _WindowsShift:
@@ -146,14 +149,16 @@ class _WindowsDisplay:
                     self._active.clear()
 
         self._page_callback = page_changed
-        _check(initialize(APP_NAME), 'připojení k DirectOutput')
+        _check(initialize(APP_NAME), tr('připojení k DirectOutput', 'connection to DirectOutput'))
         self._initialized = True
         try:
-            _check(enumerate_devices(found, None), 'vyhledání displeje')
+            _check(enumerate_devices(found, None), tr('vyhledání displeje', 'display detection'))
             if len(devices) != 1:
-                raise OSError('DirectOutput musí pro zápis na MFD najít právě jeden X52 Pro.')
+                raise OSError(tr('DirectOutput musí pro zápis na MFD najít právě jeden X52 Pro.',
+                                 'DirectOutput must find exactly one X52 Pro to write to the MFD.'))
             self._device = devices[0]
-            _check(listen(self._device, self._page_callback, None), 'registrace stránky displeje')
+            _check(listen(self._device, self._page_callback, None),
+                   tr('registrace stránky displeje', 'display page registration'))
         except BaseException:
             self.close()
             raise
@@ -169,12 +174,12 @@ class _WindowsDisplay:
             self._shifted = None
             self._active.clear()
             if self._has_page:
-                _check(self._remove(self._device, self._PAGE), 'odebrání stránky displeje')
+                _check(self._remove(self._device, self._PAGE), tr('odebrání stránky displeje', 'display page removal'))
                 self._has_page = False
             return
         self._lines = _profile_lines(name, mode, control)
         if not self._has_page:
-            _check(self._add(self._device, self._PAGE, 1), 'vytvoření stránky displeje')
+            _check(self._add(self._device, self._PAGE, 1), tr('vytvoření stránky displeje', 'display page creation'))
             self._has_page = True
             self._active.set()
         if shifted != self._shifted:
@@ -199,7 +204,7 @@ class _WindowsDisplay:
                 self._active.clear()
                 self._written_lines = None
                 return False
-            _check(result, 'zápis textu displeje')
+            _check(result, tr('zápis textu displeje', 'writing to the display'))
         self._written_lines = self._lines
         return self._active.is_set()
 
@@ -207,11 +212,12 @@ class _WindowsDisplay:
         try:
             if self._shift is None:
                 if not self._hid_path:
-                    raise OSError('DirectInput neposkytl cestu k zařízení.')
+                    raise OSError(tr('DirectInput neposkytl cestu k zařízení.',
+                                     'DirectInput did not provide a device path.'))
                 self._shift = _WindowsShift(self._hid_path)
             self._shift.write(shifted)
         except OSError as error:
-            self.shift_warning = f'Indikace SHIFT není dostupná. {error}'
+            self.shift_warning = tr(f'Indikace SHIFT není dostupná. {error}', f'The SHIFT indicator is unavailable. {error}')
             if self._shift is not None:
                 self._shift.close()
                 self._shift = None
@@ -247,7 +253,8 @@ def _usb_path():
         except FileNotFoundError:
             continue
     if len(matches) != 1:
-        raise OSError('Pro zápis na MFD musí být připojený právě jeden X52 Pro.')
+        raise OSError(tr('Pro zápis na MFD musí být připojený právě jeden X52 Pro.',
+                         'Connect exactly one X52 Pro to write to the MFD.'))
     return matches[0]
 
 
@@ -258,12 +265,17 @@ class _LinuxDisplay:
         try:
             self._fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
         except PermissionError as exc:
-            raise PermissionError(exc.errno, 'MFD vyžaduje přístup k USB zařízení. Aktualizuj pravidla udev a znovu připoj X52 Pro.') from exc
+            raise PermissionError(
+                exc.errno,
+                tr('MFD vyžaduje přístup k USB zařízení. Aktualizuj pravidla udev a znovu připoj X52 Pro.',
+                   'The MFD requires USB device access. Update the udev rules and reconnect the X52 Pro.'),
+            ) from exc
         try:
             # Recheck the descriptor in case the USB address was reused.
             descriptor = os.read(self._fd, 18)
             if descriptor[:2] != b'\x12\x01' or descriptor[8:12] != b'\xa3\x06\x62\x07':
-                raise OSError('USB zařízení displeje už neodpovídá X52 Pro.')
+                raise OSError(tr('USB zařízení displeje už neodpovídá X52 Pro.',
+                                 'The display USB device no longer matches the X52 Pro.'))
         except BaseException:
             os.close(self._fd)
             raise
@@ -302,7 +314,8 @@ class _LinuxDisplay:
         except OSError as exc:
             if exc.errno not in (errno.EACCES, errno.EBUSY, errno.ENODEV, errno.EPERM):
                 raise
-            raise OSError(exc.errno, 'Displej X52 Pro přes USB není dostupný.') from exc
+            raise OSError(exc.errno, tr('Displej X52 Pro přes USB není dostupný.',
+                                        'The X52 Pro display is unavailable over USB.')) from exc
         self._lines = lines
         self._shifted = shifted
         self._written = name is not None
@@ -328,7 +341,8 @@ def _open_transport(hid_path):
         return _WindowsDisplay(_directoutput(), hid_path)
     if sys.platform.startswith('linux'):
         return _LinuxDisplay(_usb_path())
-    raise OSError('Ovládání displeje X52 Pro na tomto systému není k dispozici.')
+    raise OSError(tr('Ovládání displeje X52 Pro na tomto systému není k dispozici.',
+                     'X52 Pro display control is unavailable on this system.'))
 
 
 class _ProfileDisplay:

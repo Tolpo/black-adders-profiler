@@ -56,7 +56,8 @@ argument = argument.replace('\\', '\\\\')
 desktop.write_text(f'''[Desktop Entry]
 Type=Application
 Name=Black Adders Profiler
-Comment=Editor profilů pro X52 Pro
+Comment=Profile editor for the X52 Pro
+Comment[cs]=Editor profilů pro X52 Pro
 Exec=python3 "{argument}"
 Icon=black-adders-profiler
 Terminal=false

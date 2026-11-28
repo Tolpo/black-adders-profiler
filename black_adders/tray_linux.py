@@ -3,6 +3,7 @@
 from functools import partial
 
 from .branding import APP_ICON
+from .i18n import tr
 
 
 def _appindicator():
@@ -19,7 +20,8 @@ def _appindicator():
             gi.require_version("AppIndicator3", "0.1")
             from gi.repository import AppIndicator3 as Indicator
     except (ImportError, ValueError) as error:
-        raise OSError("Oznamovací oblast na Linuxu vyžaduje GTK 3 a AppIndicator.") from error
+        raise OSError(tr("Oznamovací oblast na Linuxu vyžaduje GTK 3 a AppIndicator.",
+                         "The Linux notification area requires GTK 3 and AppIndicator.")) from error
 
     try:
         bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
@@ -29,11 +31,13 @@ def _appindicator():
                                None, Gio.DBusCallFlags.NO_AUTO_START, 750, None)
         host = result.get_child_value(0).get_variant().get_boolean()
     except GLib.Error as error:
-        raise OSError("Nepodařilo se připojit k oznamovací oblasti desktopu.") from error
+        raise OSError(tr("Nepodařilo se připojit k oznamovací oblasti desktopu.",
+                         "Could not connect to the desktop notification area.")) from error
     if not host:
-        raise OSError("Desktop nemá dostupnou oznamovací oblast StatusNotifier.")
+        raise OSError(tr("Desktop nemá dostupnou oznamovací oblast StatusNotifier.",
+                         "The desktop has no StatusNotifier notification area."))
     if not Gtk.init_check([])[0]:
-        raise OSError("GTK se nepodařilo připojit k desktopu.")
+        raise OSError(tr("GTK se nepodařilo připojit k desktopu.", "GTK could not connect to the desktop."))
     return Gtk, GLib, Indicator
 
 
@@ -81,11 +85,11 @@ class LinuxTray:
             return
         self._entries = entries
         popup = self._gtk.Menu()
-        self._add_item(popup, "Otevřít Black Adders Profiler", self.show)
+        self._add_item(popup, tr("Otevřít Black Adders Profiler", "Open Black Adders Profiler"), self.show)
         popup.append(self._gtk.SeparatorMenuItem())
-        self._add_item(popup, "Profily")
+        self._add_item(popup, tr("Profily", "Profiles"))
         if not entries:
-            self._add_item(popup, "Žádný uložený profil")
+            self._add_item(popup, tr("Žádný uložený profil", "No saved profiles"))
         for label, token, checked in entries:
             item = self._gtk.CheckMenuItem.new_with_label(" ".join(str(label).split())[:96])
             item.set_draw_as_radio(True)
@@ -93,7 +97,7 @@ class LinuxTray:
             item.connect("activate", lambda _item, token=token: self.root.after_idle(partial(self._select, token)))
             popup.append(item)
         popup.append(self._gtk.SeparatorMenuItem())
-        self._add_item(popup, "Ukončit", self.quit)
+        self._add_item(popup, tr("Ukončit", "Quit"), self.quit)
         popup.show_all()
         previous, self._widget = self._widget, popup
         self._indicator.set_menu(popup)

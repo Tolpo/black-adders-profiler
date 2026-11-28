@@ -6,6 +6,7 @@ from functools import partial
 from uuid import uuid4
 
 from .branding import WINDOWS_ICON
+from .i18n import tr
 
 
 _WINDOW_PROC = c.WINFUNCTYPE(c.c_ssize_t, w.HWND, w.UINT, w.WPARAM, w.LPARAM)
@@ -119,7 +120,8 @@ class WindowsTray:
             if not self._window:
                 raise c.WinError(c.get_last_error())
             if not self._add_icon():
-                raise OSError("Windows nepřidal ikonu do oznamovací oblasti.")
+                raise OSError(tr("Windows nepřidal ikonu do oznamovací oblasti.",
+                                 "Windows could not add the icon to the notification area."))
             self._dispatch_id = self.root.after(_DISPATCH_INTERVAL_MS, self._dispatch_events)
         except BaseException:
             self.close()
@@ -191,17 +193,17 @@ class WindowsTray:
             if not menu:
                 return
             commands = {1: self.show, 2: self.quit}
-            self._append(menu, 0, 1, "Otevřít Black Adders Profiler")
+            self._append(menu, 0, 1, tr("Otevřít Black Adders Profiler", "Open Black Adders Profiler"))
             self._append(menu, _MF_SEPARATOR, 0, None)
-            self._append(menu, _MF_GRAYED, 0, "Profily")
+            self._append(menu, _MF_GRAYED, 0, tr("Profily", "Profiles"))
             entries = list(self.menu())
             if not entries:
-                self._append(menu, _MF_GRAYED, 0, "Žádný uložený profil")
+                self._append(menu, _MF_GRAYED, 0, tr("Žádný uložený profil", "No saved profiles"))
             for index, (label, token, checked) in enumerate(entries, start=3):
                 if self._append(menu, _MF_CHECKED if checked else 0, index, _menu_label(label)):
                     commands[index] = partial(self.choose, token)
             self._append(menu, _MF_SEPARATOR, 0, None)
-            self._append(menu, 0, 2, "Ukončit")
+            self._append(menu, 0, 2, tr("Ukončit", "Quit"))
             position, self._anchors = self._anchors, None
             if position is None or position == (-1, -1):
                 point = w.POINT()

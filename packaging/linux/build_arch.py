@@ -71,6 +71,7 @@ depend = systemd
 depend = hicolor-icon-theme
 depend = python-gobject
 depend = libayatana-appindicator
+depend = polkit
 optdepend = xorg-xwayland: graphical interface on Wayland desktops
 """.encode("utf-8")
 

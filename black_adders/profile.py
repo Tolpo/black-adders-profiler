@@ -8,6 +8,7 @@ from pathlib import Path
 from . import APP_NAME
 from .controls import AXES, CONTROLS, MICRO_AXES, NATIVE_AXIS, VIRTUAL_AXES
 from .documents import documents_path
+from .i18n import tr
 from .keys import KEYS
 
 MODES = ("1", "2", "3")
@@ -46,7 +47,7 @@ class Binding:
 
 @dataclass
 class Profile:
-    name: str = "Nový profil"
+    name: str = field(default_factory=lambda: tr("Nový profil", "New profile"))
     bindings: dict[str, dict[str, Binding]] = field(default_factory=layer_map)
     names: dict[str, str] = field(default_factory=dict)
     threshold: float = 0.72
@@ -72,7 +73,8 @@ class Profile:
         return mapping.get(control)
 
     def layer_name(self, layer):
-        return self.names.get(layer) or f"Režim {layer[0]}{' + Pinkie' if layer.endswith('+') else ''}"
+        mode = tr("Režim", "Mode")
+        return self.names.get(layer) or f"{mode} {layer[0]}{' + Pinkie' if layer.endswith('+') else ''}"
 
     def routes_for(self, layer):
         routes = self.axis_routes[layer]
@@ -110,53 +112,63 @@ def read_profile_bytes(path):
     with Path(path).open("rb") as stream:
         data = stream.read(MAX_PROFILE_BYTES + 1)
     if len(data) > MAX_PROFILE_BYTES:
-        raise ValueError("Soubor profilu má více než 4 MB.")
+        raise ValueError(tr("Soubor profilu má více než 4 MB.", "The profile file exceeds 4 MB."))
     return data
 
 
 def load_profile(path):
     source = json.loads(read_profile_bytes(path).decode("utf-8-sig"))
     if not isinstance(source, dict) or type(source.get("version")) is not int or source["version"] not in (1, 2, 3, 4):
-        raise ValueError("Tento formát nebo verze profilu není podporovaná.")
+        raise ValueError(tr("Tento formát nebo verze profilu není podporovaná.",
+                            "This profile format or version is unsupported."))
     name = source.get("name")
     if not isinstance(name, str) or not name.strip() or len(name) > 100:
-        raise ValueError("Profil musí mít název o délce 1 až 100 znaků.")
+        raise ValueError(tr("Profil musí mít název o délce 1 až 100 znaků.",
+                            "The profile name must be between 1 and 100 characters."))
     threshold = source.get("threshold", 0.72)
     pinkie = source.get("pinkie", True)
     automatic = source.get("automatic", True)
     if (type(threshold) not in (int, float) or not 0.2 <= threshold <= 0.95
             or type(pinkie) is not bool or type(automatic) is not bool):
-        raise ValueError("Profil obsahuje neplatné nastavení os nebo režimu.")
+        raise ValueError(tr("Profil obsahuje neplatné nastavení os nebo režimu.",
+                            "The profile contains invalid axis or mode settings."))
     mappings = source.get("bindings", {})
     names = source.get("names", {})
     if not isinstance(mappings, dict) or not isinstance(names, dict) or set(mappings) - set(LAYERS) or set(names) - set(LAYERS):
-        raise ValueError("Profil obsahuje neplatné režimy.")
+        raise ValueError(tr("Profil obsahuje neplatné režimy.", "The profile contains invalid modes."))
     if any(not isinstance(value, str) or len(value) > 80 for value in names.values()):
-        raise ValueError("Názvy režimů musí být text o délce nejvýše 80 znaků.")
+        raise ValueError(tr("Názvy režimů musí být text o délce nejvýše 80 znaků.",
+                            "Mode names must be text of up to 80 characters."))
     enabled = source.get("enabledModes", list(MODES))
     if (not isinstance(enabled, list) or not 1 <= len(enabled) <= len(MODES)
             or any(mode not in MODES for mode in enabled) or len(set(enabled)) != len(enabled)):
-        raise ValueError("Profil musí mít alespoň jeden platný režim bez opakování.")
+        raise ValueError(tr("Profil musí mít alespoň jeden platný režim bez opakování.",
+                            "The profile must have at least one valid mode and no duplicates."))
     result = Profile(name=name.strip(), names=names, threshold=threshold, pinkie=pinkie, automatic=automatic,
                      enabled_modes=tuple(mode for mode in MODES if mode in enabled))
     for layer, mapping in mappings.items():
         if not isinstance(mapping, dict):
-            raise ValueError(f"Neplatný seznam přiřazení v režimu {layer}.")
+            raise ValueError(tr(f"Neplatný seznam přiřazení v režimu {layer}.",
+                                f"Invalid list of bindings in mode {layer}."))
         for control, item in mapping.items():
             if control not in CONTROLS or not isinstance(item, dict):
-                raise ValueError(f"Neplatný ovladač {control} v režimu {layer}.")
+                raise ValueError(tr(f"Neplatný ovladač {control} v režimu {layer}.",
+                                    f"Invalid control {control} in mode {layer}."))
             keys = item.get("keys")
             label = item.get("label", "")
             if (not isinstance(keys, list) or len(keys) > 8
                     or any(not isinstance(key, str) or key not in KEYS for key in keys)
                     or len(set(keys)) != len(keys) or not isinstance(label, str) or len(label) > 120):
-                raise ValueError(f"Neplatná klávesová kombinace u ovladače {control}.")
+                raise ValueError(tr(f"Neplatná klávesová kombinace u ovladače {control}.",
+                                    f"Invalid keyboard shortcut for control {control}."))
             macro = item.get("macro")
             wheel = item.get("wheel", 0)
             if macro is not None and keys:
-                raise ValueError(f"Ovladač {control} má zároveň makro a kombinaci kláves.")
+                raise ValueError(tr(f"Ovladač {control} má zároveň makro a kombinaci kláves.",
+                                    f"Control {control} has both a macro and a keyboard shortcut."))
             if type(wheel) is not int or not -128 <= wheel <= 127 or wheel and (keys or macro is not None):
-                raise ValueError(f"Neplatné rolování u ovladače {control} v režimu {layer}.")
+                raise ValueError(tr(f"Neplatné rolování u ovladače {control} v režimu {layer}.",
+                                    f"Invalid scrolling for control {control} in mode {layer}."))
             result.bindings[layer][control] = Binding(tuple(keys), label,
                                                       decode_macro(macro) if macro is not None else None, wheel)
     load_axis_settings(source, result)
@@ -165,27 +177,31 @@ def load_profile(path):
 
 def decode_macro(macro):
     if not isinstance(macro, dict):
-        raise ValueError("Makro musí obsahovat seznamy klávesových událostí.")
+        raise ValueError(tr("Makro musí obsahovat seznamy klávesových událostí.",
+                            "A macro must contain lists of key events."))
     finish = macro.get("finishPressOnRelease", True)
     if type(finish) is not bool:
-        raise ValueError("Makro má neplatné nastavení dokončení po uvolnění.")
+        raise ValueError(tr("Makro má neplatné nastavení dokončení po uvolnění.",
+                            "The macro's finish-on-release setting is invalid."))
     rows = []
     for phase in ("press", "repeat", "release"):
         events = macro.get(phase, [])
         if not isinstance(events, list) or len(events) > MAX_MACRO_STEPS:
-            raise ValueError("Makro obsahuje příliš mnoho klávesových událostí.")
+            raise ValueError(tr("Makro obsahuje příliš mnoho klávesových událostí.",
+                                "The macro contains too many key events."))
         steps = []
         for step in events:
             if not isinstance(step, list) or len(step) != 3:
-                raise ValueError("Makro obsahuje neplatný krok.")
+                raise ValueError(tr("Makro obsahuje neplatný krok.", "The macro contains an invalid step."))
             delay, key, pressed = step
             if (type(delay) is not int or not 0 <= delay <= MAX_STEP_DELAY
                     or not isinstance(key, str) or key not in KEYS or type(pressed) is not bool):
-                raise ValueError("Makro obsahuje neplatný čas, klávesu nebo typ kroku.")
+                raise ValueError(tr("Makro obsahuje neplatný čas, klávesu nebo typ kroku.",
+                                    "The macro contains an invalid delay, key or event type."))
             steps.append(KeyStep(delay, key, pressed))
         rows.append(tuple(steps))
     if not any(rows):
-        raise ValueError("Makro musí obsahovat aspoň jednu událost.")
+        raise ValueError(tr("Makro musí obsahovat aspoň jednu událost.", "A macro must contain at least one event."))
     return KeyMacro(*rows, finish)
 
 
@@ -193,26 +209,31 @@ def load_axis_settings(source, profile):
     for key in ("axisRoutes", "axisLimits", "axisSteps"):
         rows = source.get(key, {})
         if not isinstance(rows, dict) or set(rows) - set(LAYERS):
-            raise ValueError("Nastavení os obsahuje neplatné režimy.")
+            raise ValueError(tr("Nastavení os obsahuje neplatné režimy.", "The axis settings contain invalid modes."))
         for layer, mapping in rows.items():
             if not isinstance(mapping, dict) or set(mapping) - set(AXES):
-                raise ValueError(f"Neplatné ovládací osy v režimu {layer}.")
+                raise ValueError(tr(f"Neplatné ovládací osy v režimu {layer}.",
+                                    f"Invalid input axes in mode {layer}."))
             if key == "axisRoutes":
                 if any(target not in ("", NATIVE_AXIS, *VIRTUAL_AXES) for target in mapping.values()):
-                    raise ValueError(f"Neplatná virtuální osa v režimu {layer}.")
+                    raise ValueError(tr(f"Neplatná virtuální osa v režimu {layer}.",
+                                        f"Invalid virtual axis in mode {layer}."))
                 profile.axis_routes[layer].update(mapping)
             elif key == "axisLimits":
                 for axis, bounds in mapping.items():
                     if (not isinstance(bounds, list) or len(bounds) != 2
                             or any(type(value) is not int for value in bounds) or not 0 < bounds[0] < bounds[1] < 100):
-                        raise ValueError(f"Neplatné hranice pásem osy {axis} v režimu {layer}.")
+                        raise ValueError(tr(f"Neplatné hranice pásem osy {axis} v režimu {layer}.",
+                                            f"Invalid band limits for axis {axis} in mode {layer}."))
                     profile.axis_limits[layer][axis] = tuple(bounds)
             else:
                 if any(type(rate) is not int or not 0 <= rate <= 100 for rate in mapping.values()):
-                    raise ValueError(f"Neplatná citlivost směrové osy v režimu {layer}.")
+                    raise ValueError(tr(f"Neplatná citlivost směrové osy v režimu {layer}.",
+                                        f"Invalid directional axis sensitivity in mode {layer}."))
                 profile.axis_steps[layer].update(mapping)
     if layer := profile.conflicting_axis_layer():
-        raise ValueError(f"V režimu {layer} vede více vstupů na stejnou virtuální osu.")
+        raise ValueError(tr(f"V režimu {layer} vede více vstupů na stejnou virtuální osu.",
+                            f"In mode {layer}, multiple inputs are assigned to the same virtual axis."))
 
 
 def encode_binding(binding):
