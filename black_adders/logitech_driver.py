@@ -54,7 +54,7 @@ def _verify_publisher(installer, directory):
     # Windows PowerShell should load its own Security module, even when
     # Profiler was started from a shell with a different PSModulePath.
     environment = os.environ.copy()
-    environment["PSModulePath"] = str(powershell.parent / "Modules")
+    environment["PSMODULEPATH"] = str(powershell.parent / "Modules")
     try:
         subprocess.run([str(powershell), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], check=True,
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
