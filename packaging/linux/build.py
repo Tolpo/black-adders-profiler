@@ -38,29 +38,36 @@ Description: X52 Pro profile editor and input mapper
  Maps X52 Professional HOTAS buttons, hats and axis thresholds to keys.
  Routes analog axes to a virtual joystick.
 """
-DEVICE_SETUP = """    if udevadm control --ping 2>/dev/null; then
-        udevadm control --reload-rules || true
+DEVICE_TIMEOUT = """bap_device_command() {
+    # udevadm trigger --settle can wait indefinitely for a missing event.
+    timeout --verbose --kill-after=1s 5s "$@"
+}
+"""
+DEVICE_SETUP = """    if bap_device_command udevadm control --ping 2>/dev/null; then
+        bap_device_command udevadm control --reload-rules || true
         if [ ! -e /sys/class/misc/uinput ] && command -v modprobe >/dev/null 2>&1; then
-            modprobe uinput || true
+            bap_device_command modprobe uinput || true
         fi
-        udevadm trigger --settle --subsystem-match=misc --sysname-match=uinput || true
-        udevadm trigger --dry-run --verbose --subsystem-match=usb \\
+        bap_device_command udevadm trigger --settle --subsystem-match=misc --sysname-match=uinput || true
+        bap_device_command udevadm trigger --dry-run --verbose --subsystem-match=usb \\
             --attr-match=idVendor=06a3 --attr-match=idProduct=0762 |
         while IFS= read -r device; do
-            udevadm trigger --settle --parent-match="$device" \\
+            bap_device_command udevadm trigger --settle --parent-match="$device" \\
                 --sysname-match="${device##*/}" --sysname-match='event[0-9]*' || true
         done
     fi
 """
 POSTINST = f"""#!/bin/sh
 set -e
+{DEVICE_TIMEOUT}
 if [ "$1" = configure ]; then
 {DEVICE_SETUP}fi
 """
-POSTRM = """#!/bin/sh
+POSTRM = f"""#!/bin/sh
 set -e
+{DEVICE_TIMEOUT}
 if [ "$1" = remove ] && command -v udevadm >/dev/null 2>&1; then
-    udevadm control --reload-rules || true
+    bap_device_command udevadm control --reload-rules || true
 fi
 """
 

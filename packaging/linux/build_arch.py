@@ -12,13 +12,14 @@ import tempfile
 import time
 from pathlib import Path, PurePosixPath
 
-from build import APP, APP_ICON, DESKTOP, DEVICE_SETUP, ROOT, RULE, VERSION, application_files, device_rule
+from build import APP, APP_ICON, DESKTOP, DEVICE_SETUP, DEVICE_TIMEOUT, ROOT, RULE, VERSION, application_files, device_rule
 
 
 PACKAGE_VERSION = f"{VERSION}-1"
 APP_DIR = f"usr/share/{APP}"
 LAUNCHER = b'#!/bin/sh\nexec /usr/bin/python -B /usr/share/black-adders-profiler/launch.pyw "$@"\n'
-INSTALL = f"""post_install() {{
+INSTALL = f"""{DEVICE_TIMEOUT}
+post_install() {{
 {DEVICE_SETUP}}}
 
 post_upgrade() {{
@@ -63,6 +64,7 @@ arch = any
 depend = python>=3.10
 depend = tk
 depend = systemd
+depend = coreutils
 depend = hicolor-icon-theme
 depend = python-gobject
 depend = libayatana-appindicator
