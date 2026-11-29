@@ -38,6 +38,7 @@ class ProfilerModeTests(unittest.TestCase):
 
     def test_editor_follows_effective_changes_and_keeps_manual_selection_in_between(self):
         profiler = Profiler.__new__(Profiler)
+        profiler.pr0_document = None
         profiler.engine = Engine()
         profiler.profile = Profile()
         profiler.layer = profiler.manual_mode = "1"
@@ -70,6 +71,7 @@ class ProfilerModeTests(unittest.TestCase):
 
     def test_open_profile_with_disabled_hardware_position_selects_fallback_tab(self):
         profiler = Profiler.__new__(Profiler)
+        profiler.sst_profile = None
         profiler.engine = Engine()
         profiler.engine.hardware_mode = "2"
         profiler.engine.active = {"b6"}

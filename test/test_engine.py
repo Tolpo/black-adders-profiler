@@ -289,19 +289,43 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.keyboard.events, [("F", True), ("F", False)] * 2)
         self.assertIsNone(self.engine.next_deadline)
 
-    def test_repeated_shifted_taps_restart_a_single_key_pulse_before_it_expires(self):
+    def test_repeated_shifted_taps_keep_a_visible_gap_between_pulses(self):
         self.profile.bindings["1+"]["b5"] = Binding((), macro=KeyMacro(press=(
             KeyStep(0, "J", True), KeyStep(143, "J", False),
         )))
         self.step(28, 6, now=0)
-        for timestamp in (0.1, 0.233, 0.366):
-            self.step(28, 6, 5, now=timestamp)
-            self.step(28, 6, now=timestamp + 0.04)
-        self.step(28, 6, now=0.52)
+        self.step(28, 6, 5, now=0.1)
+        self.step(28, 6, now=0.14)
+        self.step(28, 6, 5, now=0.233)
+        self.assertEqual(self.keyboard.events, [("J", True)])
+        self.step(28, 6, 5, now=0.244)
+        self.step(28, 6, now=0.270)
+        self.assertEqual(self.keyboard.events, [("J", True), ("J", False)])
+        self.assertAlmostEqual(self.engine.next_deadline, 0.279)
+
+        # Even a tap that begins and ends before the next pulse is sent must be kept.
+        self.step(28, 6, 5, now=0.275)
+        self.step(28, 6, now=0.278)
+        for timestamp in (0.280, 0.424, 0.460, 0.604):
+            self.step(28, 6, now=timestamp)
 
         self.assertEqual(self.engine.layer, "1+")
         self.assertEqual(self.keyboard.events, [("J", True), ("J", False)] * 3)
         self.assertIsNone(self.engine.next_deadline)
+
+    def test_tap_just_after_a_natural_key_release_waits_for_the_gap(self):
+        self.profile.bindings["1"]["b1"] = Binding((), macro=KeyMacro(press=(
+            KeyStep(0, "F", True), KeyStep(100, "F", False),
+        )))
+        self.step(now=0.0)
+        self.step(1, now=0.1)
+        self.step(now=0.2)
+        self.step(1, now=0.21)
+        self.assertEqual(self.keyboard.events, [("F", True), ("F", False)])
+        self.assertAlmostEqual(self.engine.next_deadline, 0.235)
+        self.step(now=0.236)
+        self.step(now=0.337)
+        self.assertEqual(self.keyboard.events, [("F", True), ("F", False)] * 2)
 
     def test_layer_change_releases_the_old_chord_before_reusing_its_key(self):
         self.profile.bindings["1"]["b11"] = Binding(("Shift", "J"))
@@ -314,7 +338,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.keyboard.events, [("Shift", True), ("J", True), ("J", False),
                                                 ("Shift", False), ("J", True), ("J", False)])
 
-    def test_restarting_a_pulse_does_not_release_a_key_held_by_another_control(self):
+    def test_queuing_a_pulse_does_not_release_a_key_held_by_another_control(self):
         self.profile.bindings["1+"]["b5"] = Binding((), macro=KeyMacro(press=(
             KeyStep(0, "J", True), KeyStep(143, "J", False),
         )))
@@ -326,6 +350,7 @@ class EngineTests(unittest.TestCase):
         self.step(28, 6, 7, now=0.273)
         self.step(28, 6, 7, now=0.4)
         self.step(28, 6, now=0.5)
+        self.step(28, 6, now=0.55)
 
         self.assertEqual(self.keyboard.events, [("J", True), ("J", False)])
 

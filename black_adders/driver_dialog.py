@@ -97,7 +97,7 @@ def open_driver_settings(app):
             return
         prompt = tr("Stáhnout a spustit originální instalátor Logitech? Výstup aktivního profilu se pozastaví.",
                     "Download and run the official Logitech installer? The active profile's output will stop.")
-        if not messagebox.askyesno(title, prompt, parent=window):
+        if not messagebox.askyesno(title, prompt, parent=window) or not app.clear_sst():
             return
         app.stop_output()
         restart = False

@@ -7,13 +7,15 @@ from .profile import KeyMacro, KeyStep
 
 
 _MAX_AXIS_PULSES = 32
+_MIN_KEY_PULSE_GAP = 0.035
 
 
 class _MacroRun:
-    def __init__(self, macro, now, *, held=True):
+    def __init__(self, macro, now, *, held=True, previous_pulse=None):
         self.macro = macro
         self.held = held
         self.keys = {}
+        self.previous_pulse = previous_pulse
         if macro.press:
             self._start("press", now)
         else:
@@ -47,7 +49,20 @@ class _MacroRun:
                 and press[0].pressed and press[0].delay_ms == 0
                 and press[0].key == press[1].key and not press[1].pressed)
 
-    def take_step(self, now):
+    @property
+    def deadline(self):
+        if self.previous_pulse is not None and self.previous_pulse.phase != "done":
+            return None
+        return self.due
+
+    def take_step(self, now, last_key_up):
+        if self.deadline is None:
+            return None
+        self.previous_pulse = None
+        if self.phase == "press" and self.index == 0 and self.is_immediate_key_pulse():
+            released_at = last_key_up.get(self.steps[0].key)
+            if released_at is not None:
+                self.due = max(self.due, released_at + _MIN_KEY_PULSE_GAP)
         if self.due is None or self.due > now:
             return None
         step = self.steps[self.index]
@@ -76,13 +91,14 @@ class Engine:
         self.hardware_mode = None
         self._macros = {}
         self._finishing_macros = []
+        self._last_key_up = {}
         self._axis_positions = {}
         self._axis_pulses = {}
         self._axis_output = False
 
     @property
     def next_deadline(self):
-        return min((run.due for run in self._macro_runs() if run.due is not None), default=None)
+        return min((deadline for run in self._macro_runs() if (deadline := run.deadline) is not None), default=None)
 
     def _macro_runs(self):
         return chain(self._finishing_macros, self._macros.values())
@@ -123,12 +139,13 @@ class Engine:
         if not allow_output:
             self.suspend()
             return
+        timestamp = monotonic() if now is None else now
         if layer_changed:
             self._macros.clear()
             self._finishing_macros.clear()
             # A new binding can use the same key with different modifiers.
             # Release the old layer so the game sees a new key press.
-            self._sync_keys({})
+            self._sync_keys({}, timestamp)
 
         eligible.difference_update(f"a{axis}{sign}" for axis in profile.routes_for(layer) for sign in ("−", "+"))
         chords = {}
@@ -146,7 +163,6 @@ class Engine:
             else:
                 macros[control] = binding.macro
 
-        timestamp = monotonic() if now is None else now
         for control, run in tuple(self._macros.items()):
             if control not in macros:
                 run.release(timestamp)
@@ -156,18 +172,18 @@ class Engine:
         for control, macro in macros.items():
             run = self._macros.get(control)
             if run is None or not run.held or run.macro != macro:
-                # Consecutive taps of a single key need separate edges even if
-                # the previous pulse has not expired. Compound macros can finish.
-                if (run is not None and not run.held
-                        and (run.macro != macro or not run.is_immediate_key_pulse())):
+                previous_pulse = None
+                if run is not None and not run.held:
                     self._finishing_macros.append(run)
-                self._macros[control] = _MacroRun(macro, timestamp)
+                    if run.macro == macro and run.is_immediate_key_pulse():
+                        previous_pulse = run
+                self._macros[control] = _MacroRun(macro, timestamp, previous_pulse=previous_pulse)
         self._start_axis_pulses(timestamp, scrolls)
 
-        self._sync_keys(chords)
+        self._sync_keys(chords, timestamp)
         for run in self._macro_runs():
             # A late poll must still expose short press and release transitions to the game.
-            step = run.take_step(timestamp)
+            step = run.take_step(timestamp, self._last_key_up)
             if step is None:
                 continue
             if step.pressed:
@@ -180,7 +196,7 @@ class Engine:
                 run.keys[step.key] = None
             else:
                 run.keys.pop(step.key, None)
-            self._sync_keys(chords)
+            self._sync_keys(chords, timestamp)
 
         for detents in scrolls:
             self.keyboard.scroll(detents)
@@ -233,7 +249,7 @@ class Engine:
                 pulse = KeyMacro(press=press, release=release)
             self._macros[control] = _MacroRun(pulse, now, held=False)
 
-    def _sync_keys(self, chords):
+    def _sync_keys(self, chords, now):
         desired = chords.copy()
         for run in self._macro_runs():
             desired.update(run.keys)
@@ -241,6 +257,7 @@ class Engine:
             if key not in desired:
                 self.keyboard.send(key, False)
                 self.sent.remove(key)
+                self._last_key_up[key] = now
         for key in desired:
             if key not in self.sent:
                 self.keyboard.send(key, True)
@@ -250,6 +267,7 @@ class Engine:
         self.blocked.update(self.active)
         self._macros.clear()
         self._finishing_macros.clear()
+        self._last_key_up.clear()
         self._axis_pulses.clear()
         self._axis_output = False
         if self.keyboard is None:

@@ -88,7 +88,7 @@ class ProfileFilenameTests(unittest.TestCase):
         profile = Profile(name="Falcon")
         save_profile(profile, legacy)
         state.remember(legacy)
-        app = SimpleNamespace(path=legacy, directory=self.library, profile=profile,
+        app = SimpleNamespace(path=legacy, directory=self.library, profile=profile, pr0_document=None,
                               saved_profile_name=profile.name, dirty=True, startup_profile=state,
                               output_active=lambda: False, refresh_profile=Mock(), refresh_library=Mock(), report=Mock())
         return app, legacy

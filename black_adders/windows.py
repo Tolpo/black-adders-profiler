@@ -218,7 +218,7 @@ class WindowsJoystick:
     """Read the X52 Pro through DirectInput while leaving it available to games."""
 
     @classmethod
-    def open(cls) -> WindowsJoystick | None:
+    def open(cls, *, unfiltered_buttons=True) -> WindowsJoystick | None:
         kernel = c.WinDLL("kernel32", use_last_error=True)
         get_module = _api(kernel, "GetModuleHandleW", w.HMODULE, w.LPCWSTR)
         module = get_module(None)
@@ -262,7 +262,7 @@ class WindowsJoystick:
             # The instance now owns both COM objects.
             device = interface = None
             try:
-                joystick._initialize(module)
+                joystick._initialize(module, unfiltered_buttons)
             except BaseException:
                 joystick.close()
                 raise
@@ -285,7 +285,7 @@ class WindowsJoystick:
         self._acquire = _method(device, 7)
         self._read_state = _method(device, 9, w.DWORD, c.c_void_p)
 
-    def _initialize(self, module):
+    def _initialize(self, module, unfiltered_buttons):
         self._data_format, self._ranges, self._hats, self._buttons = _device_format(self._device)
         read_property = _method(self._device, 5, c.c_void_p, c.POINTER(_PropertyHeader))
         hid = _GuidAndPath(_PropertyHeader(c.sizeof(_GuidAndPath), c.sizeof(_PropertyHeader), 0, _DI_BY_DEVICE))
@@ -311,7 +311,7 @@ class WindowsJoystick:
         _check(set_cooperative(self._window, _DI_NONEXCLUSIVE_BACKGROUND),
                tr("Nelze číst X52 Pro na pozadí", "Could not read the X52 Pro in the background"))
         _check(self._acquire(), tr("Přístup k X52 Pro selhal", "Could not access the X52 Pro"))
-        if self.hid_path and not self.read()[0].intersection((28, 29, 30)):
+        if unfiltered_buttons and self.hid_path and not self.read()[0].intersection((28, 29, 30)):
             try:
                 self._unfiltered_buttons = _UnfilteredButtons(self.hid_path)
             except OSError:

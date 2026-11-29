@@ -17,7 +17,8 @@ from .i18n import LANGUAGE_CHOICES, read_language, set_language, tr, write_langu
 from .key_capture import capture_keys
 from .keys import KEYS
 from .macro_editor import open_macro_editor
-from .profile import (Binding, LAYERS, MODES, Profile, legacy_library_path, library_path, load_profile,
+from .pr0_editor import Pr0Document
+from .profile import (Binding, LAYERS, MODES, Profile, available_profile_paths, legacy_library_path, library_path, load_profile,
                       profile_filename, save_named_profile, save_profile)
 from .startup_profile import StartupProfileState, is_profile_file, migrate_library
 
@@ -76,7 +77,7 @@ def panel(parent, **kwargs):
 class Profiler:
     def __init__(self, root, joystick_type, keyboard_type, virtual_axes_type=None, *,
                  native_backend=None, display_open=None, tray_type=None, at_login=False,
-                 keep_virtual_axes=False):
+                 keep_virtual_axes=False, sst_set_profile=None):
         self.root = root
         self.joystick_type = joystick_type
         self.keyboard_type = keyboard_type
@@ -87,6 +88,10 @@ class Profiler:
         self.idle_virtual_axes = None
         self.native_backend = native_backend
         self.native_active = False
+        self.sst_set_profile = sst_set_profile
+        self.profile_extension = ".pr0" if sst_set_profile is not None else ".json"
+        self.sst_profile = None
+        self.sst_confirmed = False
         self.display_open = display_open
         self.display = None
         self.display_controls = []
@@ -98,7 +103,8 @@ class Profiler:
         self.latest_virtual_axes = {}
         self.joystick = None
         self.engine = Engine()
-        self.profile = Profile()
+        self.pr0_document = Pr0Document.new() if self.profile_extension == ".pr0" else None
+        self.profile = self.pr0_document.profile if self.pr0_document is not None else Profile()
         self.path = None
         self.saved_profile_name = None
         self.dirty = False
@@ -115,12 +121,14 @@ class Profiler:
         self.state_directory = legacy.parent
         self.directory = library_path()
         migration_error = None
-        try:
-            migrate_library(legacy, self.directory)
-        except OSError as error:
-            migration_error = error
-            self.directory = legacy
-        self.startup_profile = StartupProfileState(self.directory, state_directory=self.state_directory)
+        if self.profile_extension == ".json":
+            try:
+                migrate_library(legacy, self.directory)
+            except OSError as error:
+                migration_error = error
+                self.directory = legacy
+        self.startup_profile = StartupProfileState(self.directory, state_directory=self.state_directory,
+                                                 extension=self.profile_extension)
         self.restore_pending = False
 
         root.title(APP_NAME)
@@ -302,7 +310,7 @@ class Profiler:
         self.status.configure(text=text, fg=WARN if warning else MUTED)
 
     def tray_menu(self):
-        return [(name, path, path == self.path and self.output_active()) for name, path in self.library]
+        return [(name, path, path == self.path and self.current_profile_active()) for name, path in self.library]
 
     def choose_tray_profile(self, path):
         if self.system_busy:
@@ -313,13 +321,87 @@ class Profiler:
                 self.show_window()
             if not self.can_switch() or not self.open_library(path):
                 return
-        if not self.output_active():
+        if not self.current_profile_active():
             self.activate_profile()
 
     def refresh_tray(self):
         if self.tray is not None:
-            title = f"{APP_NAME} · {self.profile.name}" if self.output_active() else APP_NAME
+            if self.sst_profile is not None:
+                title = f"{APP_NAME} · {self.sst_profile.stem} (SST)"
+            else:
+                title = f"{APP_NAME} · {self.profile.name}" if self.output_active() else APP_NAME
             self.tray.update_tooltip(title)
+
+    def deactivate_sst_profile(self):
+        self.system_action(lambda: self.sst_set_profile(None), self.sst_cleared,
+                           tr("Deaktivuji profil Logitech…", "Deactivating the Logitech profile…"),
+                           failure=self.sst_failed)
+
+    def apply_sst_profile(self, path):
+        self.restore_pending = False
+        self.stop_output()
+        if self.display is not None:
+            self.display.close()
+            self.display = None
+        self.reset_sst_input()
+
+        def activated():
+            self.set_sst_state(path, confirmed=True)
+            self.remember_active_profile()
+            self.refresh_library()
+            self.report(tr("Ovladač Logitech používá profil {name}.",
+                           "The Logitech driver is using {name}.").format(name=path.name))
+
+        def failed(error):
+            if self.sst_profile == path or getattr(error, "state_unknown", False):
+                self.set_sst_state(path)
+            self.sst_failed(error)
+
+        self.system_action(lambda: self.sst_set_profile(path), activated,
+                           tr("Aktivuji profil v ovladači Logitech…", "Activating the profile in the Logitech driver…"),
+                           failure=failed)
+
+    def reset_sst_input(self):
+        # Drop control-panel reporting before SST can filter the DirectInput buttons.
+        if self.joystick is not None:
+            try:
+                self.joystick.close()
+            except OSError:
+                pass
+            self.joystick = None
+        self.engine.reset()
+        self.latest_axes = {}
+        self.next_scan = 0.0
+
+    def set_sst_state(self, path, *, confirmed=False):
+        self.sst_profile = path
+        self.sst_confirmed = confirmed
+        self.activate.configure(text=tr("Deaktivovat", "Deactivate") if path is not None else tr("Aktivovat", "Activate"),
+                                state="normal")
+        self.refresh_tray()
+
+    def sst_failed(self, error):
+        if getattr(error, "state_unknown", False):
+            self.sst_confirmed = False
+        self.show_window()
+        self.report(str(error), warning=True)
+
+    def sst_cleared(self):
+        self.restore_pending = False
+        self.set_sst_state(None)
+        self.reset_sst_input()
+        self.report(tr("Profil Logitech je deaktivovaný.", "The Logitech profile is deactivated."))
+
+    def clear_sst(self):
+        if self.sst_profile is None:
+            return True
+        try:
+            self.sst_set_profile(None)
+        except OSError as error:
+            self.sst_failed(error)
+            return False
+        self.sst_cleared()
+        return True
 
     def show_window(self):
         self.root.deiconify()
@@ -344,18 +426,26 @@ class Profiler:
 
     def refresh_library(self):
         self.library = []
+        paths = set()
         if self.directory.is_dir():
             try:
-                for path in self.directory.iterdir():
-                    if not is_profile_file(path):
-                        continue
-                    try:
-                        profile = load_profile(path)
-                    except (OSError, ValueError, RecursionError):
-                        continue
-                    self.library.append((profile.name, path))
+                paths.update(self.directory.iterdir())
             except OSError as error:
                 self.report(str(error), warning=True)
+        if self.profile_extension == ".pr0":
+            paths.update(path for path in (self.path, self.startup_profile.last_profile()) if path is not None)
+        for path in paths:
+            if not is_profile_file(path, extension=self.profile_extension):
+                continue
+            try:
+                if self.profile_extension == ".pr0":
+                    from .legacy import import_pr0
+                    profile, _notes = import_pr0(path)
+                else:
+                    profile = load_profile(path)
+            except (OSError, ValueError, RecursionError):
+                continue
+            self.library.append((profile.name, path))
         self.library.sort(key=lambda item: (item[0].casefold(), item[1].name))
         self.profile_box["values"] = [title for title, _ in self.library]
         self.restore_library_selection()
@@ -364,7 +454,8 @@ class Profiler:
     def restore_library_selection(self):
         index = next((i for i, (_, path) in enumerate(self.library) if path == self.path), None)
         if index is None:
-            self.profile_box.set(tr("Vybrat uložený profil…", "Select a saved profile…"))
+            self.profile_box.set(self.profile.name if self.pr0_document is not None else
+                                 tr("Vybrat uložený profil…", "Select a saved profile…"))
         else:
             self.profile_box.current(index)
 
@@ -377,20 +468,33 @@ class Profiler:
         self.restore_library_selection()
 
     def open_library(self, path, *, background=False):
+        if path.suffix.casefold() != self.profile_extension:
+            return False
+        document = None
         try:
-            profile = load_profile(path)
+            if self.profile_extension == ".pr0":
+                document = Pr0Document.load(path)
+                profile = document.profile
+            else:
+                profile = load_profile(path)
         except (OSError, ValueError, RecursionError) as error:
             if not background:
                 messagebox.showerror(tr("Otevření profilu", "Open profile"), str(error), parent=self.root)
             return False
-        self.use_profile(profile, path)
+        if not self.use_profile(profile, path, document=document):
+            return False
+        if document is not None:
+            self.refresh_library()
         self.report(tr(f"Profil {profile.name} je otevřený.", f"Opened {profile.name}."))
         return True
 
-    def use_profile(self, profile, path=None, dirty=False):
+    def use_profile(self, profile, path=None, dirty=False, *, document=None):
+        if not self.clear_sst():
+            return False
         self.stop_output()
         self.restore_pending = False
         self.profile = profile
+        self.pr0_document = document
         self.path = path
         self.saved_profile_name = profile.name if path is not None else None
         self.dirty = dirty
@@ -399,15 +503,19 @@ class Profiler:
         if self.automatic() and self.engine.hardware_mode is not None:
             shifted = profile.pinkie and "b6" in self.engine.active
             self.layer = profile.mode_for(self.engine.hardware_mode) + ("+" if shifted else "")
+        if document is not None and self.layer not in document.layers:
+            self.layer = document.layers[0]
         self.refresh_profile()
         self.restore_library_selection()
         self.refresh_tray()
+        return True
 
     def refresh_profile(self):
         name = self.profile.name
         title = name if len(name) <= 28 else name[:27] + "…"
         self.profile_title.configure(text=title + (" *" if self.dirty else ""))
-        visible_layers = [layer for layer in LAYERS if layer[0] in self.profile.enabled_modes]
+        visible_layers = (self.pr0_document.layers if self.pr0_document is not None else
+                          [layer for layer in LAYERS if layer[0] in self.profile.enabled_modes])
         for index, (layer, button) in enumerate(self.mode_buttons.items()):
             used_column = index < len(visible_layers)
             self.mode_layout.columnconfigure(index, weight=int(used_column), uniform="layer" if used_column else "")
@@ -446,8 +554,11 @@ class Profiler:
                 if control.endswith("+"):
                     continue
                 target = routes[source]
-                keys = (tr("Nativní osa X52 Pro", "Native X52 Pro axis") if target == NATIVE_AXIS
-                        else tr("Virtuální osa {axis}", "Virtual axis {axis}").format(axis=target))
+                if self.pr0_document is not None and self.sst_set_profile is not None:
+                    keys = tr("Mapování Logitech SST", "Logitech SST mapping")
+                else:
+                    keys = (tr("Nativní osa X52 Pro", "Native X52 Pro axis") if target == NATIVE_AXIS
+                            else tr("Virtuální osa {axis}", "Virtual axis {axis}").format(axis=target))
                 text, description = AXIS_LABELS[source], ""
                 inherited = source not in self.profile.axis_routes[self.layer]
             if not description and inherited:
@@ -473,7 +584,8 @@ class Profiler:
         return emphasis + (("odd",) if row % 2 else ())
 
     def select_layer(self, layer):
-        if layer not in self.profile.active_layers:
+        layers = self.pr0_document.layers if self.pr0_document is not None else self.profile.active_layers
+        if layer not in layers:
             return
         self.layer = layer
         self.manual_mode = layer[0]
@@ -481,6 +593,8 @@ class Profiler:
 
     def follow_layer(self, previous):
         layer = self.engine.layer
+        if self.pr0_document is not None and layer not in self.pr0_document.layers:
+            return
         if self.automatic() and layer is not None and layer != previous and layer != self.layer:
             # Follow hardware changes while letting a manually selected tab stay open in between.
             self.layer = layer
@@ -499,18 +613,23 @@ class Profiler:
         result = messagebox.askyesnocancel(tr("Změny profilu", "Profile changes"),
                                            tr("Uložit změny v otevřeném profilu?", "Save changes to the open profile?"),
                                            parent=self.root)
-        return result is False or (result is True and self.save())
+        return result is False or (result is True and self.save(reload_native=False))
 
     def new(self):
-        if self.can_switch():
-            self.use_profile(Profile())
+        if not self.can_switch():
+            return
+        document = Pr0Document.new() if self.profile_extension == ".pr0" else None
+        profile = document.profile if document is not None else Profile()
+        if self.use_profile(profile, document=document, dirty=True):
             self.settings()
 
     def save_shortcut(self, _event):
         self.save()
         return "break"
 
-    def save(self):
+    def save(self, *, reload_native=True):
+        if self.pr0_document is not None:
+            return self.save_pr0(reload_native=reload_native)
         previous = self.path
         was_last = previous is not None and self.startup_profile.last_profile() == previous
         try:
@@ -541,37 +660,78 @@ class Profiler:
                         warning=True)
         return True
 
+    def save_pr0(self, *, reload_native):
+        if self.system_busy:
+            self.report(tr("Počkej na dokončení změny zařízení.", "Wait for the device change to finish."))
+            return False
+        changed = self.dirty
+        document = self.pr0_document
+        try:
+            if document.path is None:
+                filename = profile_filename(self.profile.name, ".pr0")
+                for path in available_profile_paths(self.directory, filename):
+                    try:
+                        document.save(self.profile, path=path)
+                    except FileExistsError:
+                        continue
+                    break
+            else:
+                document.save(self.profile)
+        except (OSError, ValueError) as error:
+            messagebox.showerror(tr("Uložení profilu", "Save profile"), str(error), parent=self.root)
+            return False
+
+        self.path = document.path
+        self.profile = document.profile
+        self.dirty = False
+        self.saved_profile_name = self.profile.name
+        self.refresh_profile()
+        self.refresh_library()
+        self.report(tr("Uloženo do {filename}.", "Saved to {filename}.").format(filename=self.path.name))
+        if changed and reload_native and self.sst_profile == self.path:
+            self.apply_sst_profile(self.path)
+        return True
+
     def import_file(self):
         file = filedialog.askopenfilename(parent=self.root, title=tr("Importovat profil X52 Pro", "Import X52 Pro profile"),
+                                          initialdir=str(self.directory) if self.directory.is_dir() else None,
                                           filetypes=[(tr("Profily X52 Pro", "X52 Pro profiles"), ("*.pr0", "*.json")),
                                                      (tr("Všechny soubory", "All files"), "*")])
-        if not file:
+        if not file or not self.can_switch():
             return
+        path = Path(file)
+        extension = path.suffix.casefold()
+        if extension == self.profile_extension and (extension == ".pr0" or path.parent == self.directory):
+            if self.open_library(path) and self.pr0_document is not None and self.pr0_document.notes:
+                self.import_report(self.pr0_document.notes, converted=False)
+            return
+        document, notes = None, []
         try:
-            if Path(file).suffix.casefold() == ".pr0":
-                from .legacy import import_pr0
-                profile, notes = import_pr0(file)
+            if extension == ".pr0":
+                from .legacy import import_pr0_for_software
+                profile, notes = import_pr0_for_software(path)
+            elif extension == ".json":
+                profile = load_profile(path)
+                if self.profile_extension == ".pr0":
+                    document, notes = Pr0Document.from_profile(profile)
+                    profile = document.profile
             else:
-                profile, notes = load_profile(file), []
+                raise ValueError(tr("Vyber soubor .pr0 nebo .json.", "Choose a .pr0 or .json file."))
         except (OSError, ValueError, RecursionError) as error:
             messagebox.showerror(tr("Import profilu", "Import profile"), str(error), parent=self.root)
             return
-        if self.can_switch():
-            self.use_profile(profile, dirty=True)
+        if self.use_profile(profile, dirty=True, document=document):
+            self.report(tr("Profil {name} je připravený k uložení jako {extension}.",
+                           "{name} is ready to save as {extension}.")
+                        .format(name=profile.name, extension=self.profile_extension))
             if notes:
-                self.import_report(notes)
-            mode = profile.mode_for("1")
-            routes = profile.routes_for(mode)
-            if routes.get("MicroX") == "X" and routes.get("MicroY") == "Y":
-                self.report(tr("{name} · Microstick posílá virtuální osy X a Y v režimu {mode}.",
-                               "{name} · The microstick outputs virtual X and Y axes in mode {mode}.")
-                            .format(name=profile.name, mode=mode))
-            else:
-                self.report(tr(f"Profil {profile.name} je připravený k uložení.", f"{profile.name} is ready to save."))
+                self.import_report(notes, converted=True)
 
-    def import_report(self, notes):
-        window, body = self.open_dialog(tr("Výsledek importu .pr0", ".pr0 import results"), 590)
-        label(body, tr("Přeskočené položky", "Skipped items"), size=14, bold=True).pack(anchor="w", pady=(0, 8))
+    def import_report(self, notes, *, converted):
+        window, body = self.open_dialog(tr("Import profilu", "Profile import"), 590)
+        heading = (tr("Rozdíly po převodu profilu", "Profile conversion differences") if converted else
+                   tr("Položky zachované ze souboru .pr0", "Items preserved from the .pr0 file"))
+        label(body, heading, size=14, bold=True).pack(anchor="w", pady=(0, 8))
         reading = ttk.Frame(body)
         reading.pack(fill="both", expand=True, pady=(0, 12))
         area = tk.Text(reading, height=13, wrap="word", bg=FIELD, fg=TEXT, relief="flat", padx=8, pady=8)
@@ -584,13 +744,23 @@ class Profiler:
         ttk.Button(body, text=tr("Zavřít", "Close"), command=window.destroy).pack(side="right")
 
     def export_file(self):
+        pr0 = self.pr0_document is not None
+        extension = self.profile_extension
+        filename = profile_filename(self.profile.name, extension)
+        file_type = tr("Profil Logitech SST", "Logitech SST profile") if pr0 else tr("Profil Black Adders", "Black Adders profile")
         file = filedialog.asksaveasfilename(parent=self.root, title=tr("Exportovat profil", "Export profile"),
-                                            initialfile=profile_filename(self.profile.name), defaultextension=".json",
-                                            filetypes=[(tr("Profil Black Adders", "Black Adders profile"), "*.json")])
+                                            initialfile=filename, defaultextension=extension,
+                                            filetypes=[(file_type, f"*{extension}")])
         if not file:
             return
         try:
-            save_profile(self.profile, file)
+            if Path(file).suffix.casefold() != extension:
+                raise ValueError(tr("Použij příponu {extension}.", "Use the {extension} extension.")
+                                 .format(extension=extension))
+            if pr0:
+                self.pr0_document.export(self.profile, Path(file))
+            else:
+                save_profile(self.profile, file)
         except (OSError, ValueError) as error:
             messagebox.showerror(tr("Export profilu", "Export profile"), str(error), parent=self.root)
             return
@@ -635,22 +805,29 @@ class Profiler:
 
         window, body = self.open_dialog(tr("Nastavení", "Settings"), 390)
         profile = self.profile
+        profile_settings_state = "normal" if self.pr0_document is None else "disabled"
         name = tk.StringVar(value=profile.name)
         label(body, tr("Název profilu", "Profile name"), bold=True).pack(fill="x")
         entry = ttk.Entry(body, textvariable=name)
         entry.pack(fill="x", pady=(3, 12))
         mode_auto = tk.BooleanVar(value=self.automatic())
-        ttk.Checkbutton(body, text=tr("Používat fyzický volič režimů", "Use the physical mode selector"), variable=mode_auto).pack(anchor="w")
+        ttk.Checkbutton(body, text=tr("Používat fyzický volič režimů", "Use the physical mode selector"),
+                        variable=mode_auto, state=profile_settings_state).pack(anchor="w")
         pinkie = tk.BooleanVar(value=profile.pinkie)
-        ttk.Checkbutton(body, text=tr("Používat vrstvu Pinkie", "Use the Pinkie layer"), variable=pinkie).pack(anchor="w", pady=(5, 12))
+        ttk.Checkbutton(body, text=tr("Používat vrstvu Pinkie", "Use the Pinkie layer"),
+                        variable=pinkie, state=profile_settings_state).pack(anchor="w", pady=(5, 12))
         label(body, tr("Režimy v profilu", "Profile modes"), bold=True).pack(fill="x")
         mode_choices = ttk.Frame(body)
         mode_choices.pack(fill="x", pady=(4, 5))
         enabled = {mode: tk.BooleanVar(value=mode in profile.enabled_modes) for mode in MODES}
         for mode, variable in enabled.items():
-            ttk.Checkbutton(mode_choices, text=tr(f"Režim {mode}", f"Mode {mode}"), variable=variable).pack(side="left", padx=(0, 10))
-        label(body, tr("Poloha vypnutého režimu použije první zapnutý režim.",
-                       "The selector falls back to the first enabled mode in a disabled position."),
+            ttk.Checkbutton(mode_choices, text=tr(f"Režim {mode}", f"Mode {mode}"), variable=variable,
+                            state=profile_settings_state).pack(side="left", padx=(0, 10))
+        mode_help = (tr("Režimy a volič vycházejí z otevřeného souboru Logitech .pr0.",
+                        "Modes and selector positions come from the open Logitech .pr0 file.")
+                     if self.pr0_document is not None else tr("Poloha vypnutého režimu použije první zapnutý režim.",
+                                                              "A disabled position uses the first enabled mode."))
+        label(body, mode_help,
               color=MUTED, wraplength=345, justify="left").pack(fill="x", pady=(0, 12))
         threshold = tk.DoubleVar(value=profile.threshold * 100)
         cutoff = label(body, bold=True)
@@ -661,7 +838,7 @@ class Profiler:
             cutoff.configure(text=cutoff_label.format(threshold=threshold.get()))
 
         threshold.trace_add("write", refresh_cutoff)
-        ttk.Scale(body, from_=20, to=95, variable=threshold).pack(fill="x", pady=(5, 14))
+        ttk.Scale(body, from_=20, to=95, variable=threshold, state=profile_settings_state).pack(fill="x", pady=(5, 14))
         refresh_cutoff()
         label(body, tr("Spouštění aplikace", "Startup"), bold=True).pack(fill="x", pady=(0, 4))
         try:
@@ -760,6 +937,10 @@ class Profiler:
         entry.focus_set()
 
     def axis_settings(self, selected=None):
+        if self.pr0_document is not None:
+            self.report(tr("Výstup os v .pr0 určuje uložené mapování Logitech.",
+                           "The saved Logitech mapping controls axis output in .pr0 files."))
+            return
         profile = self.profile
         layer = self.layer
         window, body = self.open_dialog(tr("Výstup os", "Axis output"), 565)
@@ -1256,8 +1437,14 @@ class Profiler:
     def output_active(self):
         return self.engine.keyboard is not None or self.virtual_axes is not None or self.native_active
 
+    def current_profile_active(self):
+        return self.output_active() or (self.sst_profile is not None and self.sst_profile == self.path)
+
     def toggle_output(self):
         if self.system_busy:
+            return
+        if self.sst_profile is not None:
+            self.deactivate_sst_profile()
             return
         if self.output_active():
             self.stop_output()
@@ -1267,6 +1454,8 @@ class Profiler:
 
     def activate_profile(self, *, background=False):
         self.restore_pending = False
+        if self.system_busy:
+            return
 
         def failed(text):
             if not background:
@@ -1275,6 +1464,16 @@ class Profiler:
 
         if self.joystick is None:
             failed(tr("Připoj X52 Pro, potom aktivuj profil.", "Connect the X52 Pro, then activate the profile."))
+            return
+        if self.pr0_document is not None and self.sst_set_profile is not None:
+            if self.sst_profile == self.path and self.sst_confirmed:
+                return
+            if (self.path is None or self.dirty) and not self.save(reload_native=False):
+                return
+            self.apply_sst_profile(self.path)
+            return
+        if self.sst_profile is not None:
+            failed(tr("Nejdřív deaktivuj profil Logitech .pr0.", "Deactivate the Logitech .pr0 profile first."))
             return
         if self.native_backend is not None and self.profile.uses_micro_axes():
             try:
@@ -1350,7 +1549,7 @@ class Profiler:
     def remember_active_profile(self):
         if self.path is not None:
             try:
-                self.startup_profile.remember(self.path)
+                self.startup_profile.remember(self.path, external_sst=self.pr0_document is not None)
             except OSError as error:
                 self.report(tr(f"Uložení posledního používaného profilu · {error}", f"Saving the last used profile · {error}"), warning=True)
 
@@ -1469,9 +1668,17 @@ class Profiler:
 
     def refresh_monitor(self, buttons, axes, hats, previous):
         if self.joystick is not None:
-            mode = self.engine.layer or self.manual_mode
-            armed = tr(" · aktivní", " · active") if self.output_active() else ""
-            self.live_mode.configure(text=f"{self.profile.layer_name(mode)}{armed}", fg=ACCENT)
+            if self.sst_profile is not None:
+                name = self.sst_profile.stem
+                if self.sst_confirmed:
+                    self.live_mode.configure(text=f"Logitech SST · {name}", fg=ACCENT)
+                else:
+                    self.live_mode.configure(text=tr("Stav profilu Logitech není potvrzený.",
+                                                     "Logitech profile state is unconfirmed."), fg=WARN)
+            else:
+                mode = self.engine.layer or self.manual_mode
+                armed = tr(" · aktivní", " · active") if self.output_active() else ""
+                self.live_mode.configure(text=f"{self.profile.layer_name(mode)}{armed}", fg=ACCENT)
         for axis, (bar, label_value) in self.axis_values.items():
             value = axes.get(axis)
             bar.configure(value=(value + 1) * 100 if value is not None else 0)
@@ -1489,10 +1696,13 @@ class Profiler:
         now = time.monotonic()
         if self.closing:
             return
-        if self.joystick is None and now >= self.next_scan:
+        if self.joystick is None and now >= self.next_scan and not self.system_busy:
             self.next_scan = now + 2
             try:
-                self.joystick = self.joystick_type.open()
+                if self.sst_profile is None:
+                    self.joystick = self.joystick_type.open()
+                else:
+                    self.joystick = self.joystick_type.open(unfiltered_buttons=False)
             except OSError as error:
                 self.connection.configure(text=tr("Vstup nedostupný", "Input unavailable"), fg=WARN)
                 self.live_mode.configure(text=str(error), fg=WARN)
@@ -1557,7 +1767,11 @@ class Profiler:
 
     def disconnect(self, error):
         previous = self.engine.active.copy()
-        self.stop_output()
+        self.restore_pending = self.restore_pending or self.current_profile_active()
+        if self.sst_profile is None:
+            self.stop_output()
+        else:
+            self.sst_confirmed = False
         self.engine.reset()
         try:
             self.joystick.close()
@@ -1583,6 +1797,8 @@ class Profiler:
         self.shutdown()
 
     def shutdown(self):
+        if not self.clear_sst():
+            return
         self.closing = True
         self.stop_output()
         if self.idle_virtual_axes is not None:
@@ -1649,11 +1865,12 @@ def _run_window(instance):
     if sys.platform == "win32":
         from . import native_windows
         from .mfd import open_display
+        from .sst_windows import set_profile as set_sst_profile
         from .tray_windows import WindowsTray
         from .windows import WindowsJoystick, WindowsKeyboard
-        from .virtual_windows import WindowsVirtualAxes
-        app = Profiler(root, WindowsJoystick, WindowsKeyboard, WindowsVirtualAxes, native_backend=native_windows,
-                       display_open=open_display, tray_type=WindowsTray, at_login=at_login)
+        app = Profiler(root, WindowsJoystick, WindowsKeyboard, native_backend=native_windows,
+                       display_open=open_display, tray_type=WindowsTray, at_login=at_login,
+                       sst_set_profile=set_sst_profile)
     else:
         from .mfd import open_display
         from .linux import LinuxJoystick, LinuxKeyboard

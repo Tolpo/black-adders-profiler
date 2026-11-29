@@ -115,7 +115,7 @@ def open_updates(app):
         status.set(tr("Stahuji a ověřuji balíček…", "Downloading and verifying the package…"))
 
         def downloaded(path):
-            if not app.can_switch():
+            if not app.can_switch() or (requested.kind == "windows" and not app.clear_sst()):
                 discard_update(path)
                 status.set(tr("Instalace je zrušená.", "Installation canceled."))
                 return

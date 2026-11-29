@@ -332,14 +332,27 @@ _UNSAFE_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f\ud800-\udfff]')
 _DOS_NAME = re.compile(r"CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]", re.IGNORECASE)
 
 
-def profile_filename(name):
+def profile_filename(name, extension=".json"):
     """Return a portable filename while leaving the profile's display name intact."""
     stem = _UNSAFE_FILENAME.sub("_", unicodedata.normalize("NFC", name)).strip(" .")
     if _DOS_NAME.fullmatch(stem.partition(".")[0].rstrip()):
         stem = "_" + stem
     # Leave room for the extension and a duplicate number within 255 UTF-8 bytes.
     stem = stem.encode("utf-8")[:230].decode("utf-8", errors="ignore").rstrip(" .")
-    return f"{stem or 'Profile'}.json"
+    return f"{stem or 'Profile'}{extension}"
+
+
+def available_profile_paths(directory, filename, previous=None):
+    """Yield unused names, starting with the name without a numeric suffix."""
+    directory.mkdir(parents=True, exist_ok=True)
+    extension = Path(filename).suffix
+    stem = filename.removesuffix(extension)
+    occupied = {unicodedata.normalize("NFC", path.name).casefold() for path in directory.iterdir()
+                if previous is None or path.name != previous.name}
+    for index in count(1):
+        path = directory / (filename if index == 1 else f"{stem} ({index}){extension}")
+        if path.name.casefold() not in occupied:
+            yield path
 
 
 def save_named_profile(profile, directory, previous=None, previous_name=None):
@@ -354,12 +367,7 @@ def save_named_profile(profile, directory, previous=None, previous_name=None):
         save_profile(profile, previous)
         return previous
 
-    occupied = {unicodedata.normalize("NFC", path.name).casefold() for path in directory.iterdir()
-                if previous is None or path.name != previous.name}
-    for index in count(1):
-        path = directory / (filename if index == 1 else f"{stem} ({index}).json")
-        if path.name.casefold() in occupied:
-            continue
+    for path in available_profile_paths(directory, filename, previous):
         try:
             save_profile(profile, path, replace_existing=path == previous)
         except FileExistsError:

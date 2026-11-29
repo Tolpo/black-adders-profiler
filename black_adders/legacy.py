@@ -32,6 +32,12 @@ class Node:
     value: str = ''
     fields: dict[str, str] = field(default_factory=dict)
     children: list['Node'] = field(default_factory=list)
+    start: int = 0
+    end: int = 0
+    name_end: int = 0
+    header_end: int = 0
+    value_span: tuple[int, int] | None = None
+    field_spans: dict[str, tuple[int, int]] = field(default_factory=dict)
 
     def select(self, name):
         return [child for child in self.children if child.name == name]
@@ -54,14 +60,14 @@ def _parse(text):
                 escaped = re.escape(quote)
                 decoded = re.sub(r'\\([' + escaped + r'\\])|' + escaped * 2,
                                  lambda match: match[1] or quote, value)
-                return decoded, token.end()
-        return bare, token.end()
+                return decoded, (token.start(), token.end())
+        return bare, (token.start(), token.end())
 
     stack = [Node('root')]
     index = skip_space(0)
     while index < len(text):
         if text[index] == ']' and len(stack) > 1:
-            stack.pop()
+            stack.pop().end = index + 1
             index = skip_space(index + 1)
             continue
         if text[index] != '[' or len(stack) >= 64:
@@ -69,11 +75,12 @@ def _parse(text):
         token = NAME.match(text, skip_space(index + 1))
         if token is None:
             raise ValueError(tr('V profilu .pr0 chybí název položky.', 'An item in the .pr0 profile is missing its name.'))
-        node = Node(token.group().lower())
+        node = Node(token.group().lower(), start=index, name_end=token.end())
         index = skip_space(token.end())
         if index < len(text) and text[index] == '=':
-            node.value, index = read_value(index + 1)
-            index = skip_space(index)
+            node.value, node.value_span = read_value(index + 1)
+            index = skip_space(node.value_span[1])
+        node.header_end = node.value_span[1] if node.value_span else token.end()
         while index < len(text) and text[index] not in '[]':
             token = NAME.match(text, index)
             if token is None:
@@ -83,8 +90,9 @@ def _parse(text):
             index = skip_space(token.end())
             if index >= len(text) or text[index] != '=' or name in node.fields:
                 raise ValueError(tr('Profil .pr0 obsahuje neplatnou vlastnost.', 'The .pr0 profile has an invalid property.'))
-            node.fields[name], index = read_value(index + 1)
-            index = skip_space(index)
+            node.fields[name], node.field_spans[name] = read_value(index + 1)
+            node.header_end = node.field_spans[name][1]
+            index = skip_space(node.header_end)
         stack[-1].children.append(node)
         stack.append(node)
 
@@ -220,7 +228,7 @@ def _command_binding(identity, commands, context, skipped):
     return binding
 
 
-def _axis_assignment(entry, axis, role, commands, context, skipped, bindings, routes, limits, steps):
+def _axis_assignment(entry, axis, role, commands, context, skipped, bindings, routes, limits, steps, *, for_software):
     if axis is None:
         skipped.append(f"{context} — {tr('nepodporovaná osa', 'unsupported axis')}")
         return
@@ -232,9 +240,14 @@ def _axis_assignment(entry, axis, role, commands, context, skipped, bindings, ro
     steps.pop(axis, None)
     if role == 'unprogrammed':
         return
-    if axis in MICRO_OUTPUTS and (role in ('directional', 'mouse', 'mouse-x', 'mouse-y')
-                                  or not role and any(entry.first(name) for name in ('mouse-x', 'mouse-y'))):
+    if axis in MICRO_OUTPUTS and (role in ('mouse', 'mouse-x', 'mouse-y')
+                                  or role in ('', 'directional')
+                                  and any(entry.first(name) for name in ('mouse-x', 'mouse-y'))):
         routes[axis] = MICRO_OUTPUTS[axis]
+        if for_software:
+            message = tr('Pohyb myši se převádí na virtuální osu {axis}.',
+                         'Mouse movement converts to virtual axis {axis}.')
+            skipped.append(f'{context} — {message.format(axis=routes[axis])}')
         return
 
     relative = entry.first('directional')
@@ -272,7 +285,7 @@ def _axis_assignment(entry, axis, role, commands, context, skipped, bindings, ro
             bindings[control] = _band_binding(band, commands, context, skipped)
 
 
-def _assignments(shift, commands, labels, skipped):
+def _assignments(shift, commands, labels, skipped, *, for_software):
     result, routes, limits, steps = {}, {}, {}, {}
     assignments = shift.first('assignments')
     mode_name = shift.fields.get('name', tr('Režim', 'Mode'))
@@ -292,7 +305,8 @@ def _assignments(shift, commands, labels, skipped):
             axis = AXIS_USAGES.get(usage)
             if axis in MICRO_OUTPUTS:
                 context = f'{mode_name} / Microstick {MICRO_OUTPUTS[axis]}'
-            _axis_assignment(entry, axis, role, commands, context, skipped, result, routes, limits, steps)
+            _axis_assignment(entry, axis, role, commands, context, skipped, result, routes, limits, steps,
+                             for_software=for_software)
             continue
 
         hat = HATS.get(usage) if entry.name == 'hat' else None
@@ -333,17 +347,16 @@ def _assignments(shift, commands, labels, skipped):
     return result, routes, limits, steps
 
 
-def import_pr0(path):
-    """Return the editable Black Adders profile and a list of skipped items."""
-    data = read_profile_bytes(path)
-    if data.startswith((b'\xff\xfe', b'\xfe\xff')):
-        text = data.decode('utf-16')
-    elif b'\0' in data[:32]:
-        text = data.decode('utf-16-le')
-    else:
-        text = data.decode('utf-8-sig')
-    root = _parse(text.rstrip('\0\r\n \t'))
+def _decode_pr0(data):
+    for prefix, encoding in ((b'\xff\xfe', 'utf-16-le'), (b'\xfe\xff', 'utf-16-be'),
+                             (b'\xef\xbb\xbf', 'utf-8')):
+        if data.startswith(prefix):
+            return data[len(prefix):].decode(encoding), encoding, prefix
+    encoding = 'utf-16-le' if b'\0' in data[:32] else 'utf-8'
+    return data.decode(encoding), encoding, b''
 
+
+def _x52_controller(root):
     controllers = root.first('controllers')
     candidates = controllers.select('controller') if controllers else []
     matches = [controller for controller in candidates
@@ -352,17 +365,10 @@ def import_pr0(path):
     if len(matches) != 1:
         raise ValueError(tr('Profil .pr0 musí obsahovat právě jeden ovladač X52 Pro.',
                             'The .pr0 profile must contain exactly one X52 Pro controller.'))
-    controller = matches[0]
-    shifts = controller.first('shifts')
-    if shifts is None:
-        raise ValueError(tr('Profil .pr0 neobsahuje režimy X52 Pro.', 'The .pr0 profile does not contain any X52 Pro modes.'))
-    command_list = root.first('commands')
-    commands = {node.value.lower(): node for node in command_list.children if node.value} if command_list else {}
-    control_list = controller.first('controls')
-    labels = {_number(node.value): node.fields.get('name', '') for node in control_list.children if node.value
-              } if control_list else {}
-    skipped = [tr('Přiřazení ostatních ovladačů', 'Other controller assignments')] if len(candidates) > 1 else []
+    return matches[0], len(candidates) > 1
 
+
+def _index_shifts(shifts, skipped):
     entries = {}
     layers = {}
     default_shift = None
@@ -373,7 +379,7 @@ def import_pr0(path):
             raise ValueError(tr('Profil .pr0 obsahuje chybějící nebo duplicitní identifikátor režimu.',
                                 'The .pr0 profile has a missing or duplicate mode identifier.'))
         layer_names = _layers(shift)
-        entries[identity] = (shift, _assignments(shift, commands, labels, skipped))
+        entries[identity] = shift
         if layer_names is None or (not layer_names and default_shift is not None):
             message = tr('nepodporovaná kombinace voliče', 'unsupported mode selector combination')
             skipped.append(f'{shift.fields.get("name", mode_label)} — {message}')
@@ -394,6 +400,27 @@ def import_pr0(path):
     if not layers:
         raise ValueError(tr('Profil .pr0 neobsahuje použitelný režim X52 Pro.',
                             'The .pr0 profile does not contain a usable X52 Pro mode.'))
+    return entries, layers, automatic
+
+
+def _profile_from_tree(root, path, *, for_software=False):
+    controller, multiple_controllers = _x52_controller(root)
+    shifts = controller.first('shifts')
+    if shifts is None:
+        raise ValueError(tr('Profil .pr0 neobsahuje režimy X52 Pro.', 'The .pr0 profile does not contain any X52 Pro modes.'))
+    command_list = root.first('commands')
+    named_commands = [node for node in command_list.children if node.value] if command_list else []
+    commands = {node.value.lower(): node for node in named_commands}
+    if for_software and len(commands) != len(named_commands):
+        raise ValueError(tr('Profil .pr0 obsahuje duplicitní identifikátor příkazu.',
+                            'The .pr0 profile has a duplicate command identifier.'))
+    control_list = controller.first('controls')
+    labels = {_number(node.value): node.fields.get('name', '') for node in control_list.children if node.value
+              } if control_list else {}
+    skipped = [tr('Přiřazení ostatních ovladačů', 'Other controller assignments')] if multiple_controllers else []
+    entries, layers, automatic = _index_shifts(shifts, skipped)
+    actions = {identity: _assignments(shift, commands, labels, skipped, for_software=for_software)
+               for identity, shift in entries.items()}
 
     def expand(identity):
         path = []
@@ -403,9 +430,8 @@ def import_pr0(path):
                 raise ValueError(tr('Profil .pr0 obsahuje cyklus nebo chybějící odkaz mezi režimy.',
                                     'The .pr0 profile has a circular or missing mode reference.'))
             seen.add(identity)
-            shift, assignments = entries[identity]
-            path.append(assignments)
-            identity = shift.fields.get('fallback', '').lower()
+            path.append(actions[identity])
+            identity = entries[identity].fields.get('fallback', '').lower()
         result, effective_routes, effective_limits, effective_steps = {}, {}, {}, {}
         for bindings, routes, limits, steps in reversed(path):
             result.update(bindings)
@@ -422,7 +448,7 @@ def import_pr0(path):
     profile = Profile(name=name[:100], pinkie=any(layer.endswith('+') for layer in layers),
                       automatic=automatic, enabled_modes=enabled_modes)
     for layer, identity in layers.items():
-        shift = entries[identity][0]
+        shift = entries[identity]
         bindings, routes, limits, steps = expand(identity)
         profile.bindings[layer] = bindings
         profile.axis_routes[layer] = routes
@@ -438,4 +464,69 @@ def import_pr0(path):
                 profile.axis_routes[layer].setdefault(axis, '')
             for axis in profile.axis_steps[layer[0]]:
                 profile.axis_steps[layer].setdefault(axis, 0)
+    if for_software:
+        skipped.extend(_software_notes(root, controller, entries, layers, commands, profile))
     return profile, list(dict.fromkeys(skipped))
+
+
+def _software_notes(root, controller, entries, layers, commands, profile):
+    if any(entry.fields.get('fallback') for entry in entries.values()):
+        yield tr('Přiřazení převzatá z jiných režimů se uloží jako samostatná přiřazení.',
+                 'Bindings inherited from other modes are saved as independent bindings.')
+    if len(set(layers.values())) != len(layers):
+        yield tr('Polohy voliče se společným nastavením se uloží jako samostatné režimy.',
+                 'Selector positions that share a mode are saved as independent modes.')
+
+    if any(profile.axis_steps[layer] for layer in layers):
+        yield tr('Citlivost směrových os určuje počet kroků v rozsahu osy.',
+                 'Directional axis sensitivity determines the number of steps across the axis range.')
+
+    reserved = {'b6'} if profile.pinkie else set()
+    if profile.automatic:
+        reserved.update(('b28', 'b29', 'b30'))
+    for layer in layers:
+        for control, binding in profile.bindings[layer].items():
+            if control in reserved and (binding.keys or binding.macro or binding.wheel):
+                action = tr('Při výběru režimu nebo vrstvy je přiřazení neaktivní.',
+                            'The layer or mode selector takes precedence over this binding.')
+                yield f'{profile.layer_name(layer)} / {CONTROLS[control]} — {action}'
+
+    if any((control.startswith(('b', 'h', 'p')) and (binding.keys or binding.macro or binding.wheel))
+           for layer in layers for control, binding in profile.bindings[layer].items()):
+        yield tr('Převedený profil posílá příkazy z Profileru. Hra může zároveň číst původní tlačítka a kloboučky X52 Pro.',
+                 'The converted profile sends commands from Profiler. The game can also read the original X52 Pro buttons and hats.')
+
+    referenced = set()
+    pending = [controller]
+    while pending:
+        node = pending.pop()
+        referenced.update(node.fields[field].lower() for field in ('command', 'increment', 'decrement')
+                          if field in node.fields)
+        pending.extend(node.children)
+    unused = sum(identity not in referenced and node.name == 'actioncommand' for identity, node in commands.items())
+    if unused:
+        message = tr('Příkazy bez přiřazení zůstávají v knihovně příkazů .pr0 ({count}).',
+                     'Unassigned commands remain in the .pr0 command library ({count}).')
+        yield message.format(count=unused)
+
+    if (set(root.fields) - {'version'} or set(controller.fields) - {'group'}
+            or any(child.name not in ('controllers', 'commands') for child in root.children)
+            or any(child.name not in ('member', 'controls', 'shifts') for child in controller.children)):
+        yield tr('Další nastavení Logitech zůstávají v původním souboru .pr0.',
+                 'Additional Logitech settings remain in the original .pr0 file.')
+
+
+def _read_pr0_tree(path):
+    data = read_profile_bytes(path)
+    text, _, _ = _decode_pr0(data)
+    return _parse(text.rstrip('\0\r\n \t'))
+
+
+def import_pr0(path):
+    """Return the editable Black Adders profile and a list of skipped items."""
+    return _profile_from_tree(_read_pr0_tree(path), path)
+
+
+def import_pr0_for_software(path):
+    """Project a Logitech profile into a portable software profile with conversion notes."""
+    return _profile_from_tree(_read_pr0_tree(path), path, for_software=True)

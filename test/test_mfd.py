@@ -189,3 +189,22 @@ class DisplayTests(unittest.TestCase):
             finally:
                 may_open.set()
                 display.close()
+
+    def test_reopens_display_after_write_failure_without_a_new_button_press(self):
+        recovered = threading.Event()
+        failed = Mock()
+        failed.set_profile.side_effect = OSError('display connection lost')
+        replacement = Mock()
+        replacement.set_profile.side_effect = lambda *args, **kwargs: recovered.set()
+
+        with patch('black_adders.mfd._DISPLAY_RETRY_INTERVAL', 0.01), patch(
+            'black_adders.mfd._open_transport', side_effect=(failed, replacement)
+        ):
+            display = mfd.open_display()
+            try:
+                display.set_profile('Primary', 'Mode 1', True, control='Fire C')
+                self.assertTrue(recovered.wait(1))
+                failed.close.assert_called_once()
+                replacement.set_profile.assert_called_once_with('Primary', 'Mode 1', True, control='Fire C')
+            finally:
+                display.close()

@@ -7,6 +7,7 @@ from pathlib import Path
 import struct
 import sys
 from threading import Condition, Event, Thread
+from time import monotonic
 import unicodedata
 from uuid import UUID
 
@@ -23,6 +24,7 @@ _SHIFT_INDICATOR = 0xFD
 _SHIFT_OFF = 0x50
 _SHIFT_ON = 0x51
 _X52_DISPLAY_IOCTL = 0x223008
+_DISPLAY_RETRY_INTERVAL = 2
 _DISPLAY_SYMBOLS = str.maketrans({
     '−': '-', '↑': 'UP', '↗': 'UP-RIGHT', '→': 'RIGHT', '↘': 'DOWN-RIGHT',
     '↓': 'DOWN', '↙': 'DOWN-LEFT', '←': 'LEFT', '↖': 'UP-LEFT',
@@ -399,24 +401,29 @@ class _ProfileDisplay:
     def _run(self):
         transport = None
         transport_path = None
+        retry_at = 0.0
         try:
             while True:
                 with self._condition:
-                    self._condition.wait_for(lambda: self._closed or self._changed,
-                                             timeout=0.25 if transport is not None else None)
+                    timeout = 0.25 if transport is not None else None
+                    if transport is None and self._page[0] is not None:
+                        timeout = max(0, retry_at - monotonic())
+                    self._condition.wait_for(lambda: self._closed or self._changed, timeout=timeout)
                     if self._closed:
                         break
                     page, changed = self._page, self._changed
                     name, mode, control, shifted, hid_path = page
                     self._changed = False
                 try:
-                    if changed:
+                    if changed or transport is None:
                         if transport is not None and (name is None or transport_path != hid_path):
                             detached, transport = transport, None
                             detached.close()
                         if name is None:
                             continue
                         if transport is None:
+                            if monotonic() < retry_at:
+                                continue
                             transport = _open_transport(hid_path)
                             transport_path = hid_path
                         with self._condition:
@@ -436,6 +443,7 @@ class _ProfileDisplay:
                             detached.close()
                         except OSError:
                             pass
+                    retry_at = monotonic() + _DISPLAY_RETRY_INTERVAL
                     with self._condition:
                         if not self._changed and not self._closed:
                             self._error = error
