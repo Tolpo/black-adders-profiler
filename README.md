@@ -4,11 +4,11 @@ Black Adders Profiler is a desktop app for the Logitech and Saitek **X52 Profess
 
 ## Installation
 
-Download the package for your system from [GitHub Releases](https://github.com/Tolpo/black-adders-profiler/releases). The examples below use version 0.4.10. Use the filename that matches your download.
+Download the package for your system from [GitHub Releases](https://github.com/Tolpo/black-adders-profiler/releases). The examples below use version 0.4.11. Use the filename that matches your download.
 
 ### Windows 10 and 11 (x64)
 
-Run `BlackAddersProfiler-0.4.10-Windows-x64-Setup.exe`. You can choose the installation folder and whether to create desktop and Start menu shortcuts. When you update, the installer defaults to your existing installation folder. Windows profiles run through the Logitech driver and DirectOutput. You can skip the optional vJoy component.
+Run `BlackAddersProfiler-0.4.11-Windows-x64-Setup.exe`. You can choose the installation folder and whether to create desktop and Start menu shortcuts. When you update, the installer defaults to your existing installation folder. Windows profiles run through the Logitech driver and DirectOutput. You can skip the optional vJoy component.
 
 Open **Axes and devices → X52 Pro driver…** to download and run the official Logitech package for Windows x64. Black Adders Profiler verifies the download and its digital signature before opening the installer, which includes the driver, DirectOutput for the display, and the original Logitech Profiler. [Logitech X52 Pro download](https://support.logi.com/hc/en-us/articles/360025130594-X52-Professional-Space-Flight-H-O-T-A-S-Software)
 
@@ -19,7 +19,7 @@ In the same dialog, use **Disable at sign-in** to stop the original Logitech Pro
 Run the following command in the folder containing the downloaded package. The package requires Python 3.10 or later.
 
 ```sh
-sudo apt install ./black-adders-profiler_0.4.10_all.deb
+sudo apt install ./black-adders-profiler_0.4.11_all.deb
 ```
 
 Reconnect the joystick and open **Black Adders Profiler** from the application menu. The package installs udev rules that give the signed-in user access to the X52 Pro and to the virtual keyboard and joystick. Run Profiler as a regular user. To uninstall it, run `sudo apt remove black-adders-profiler`.
@@ -29,14 +29,14 @@ Reconnect the joystick and open **Black Adders Profiler** from the application m
 Run the following command in the folder containing the downloaded package. [pacman documentation](https://man.archlinux.org/man/pacman.8)
 
 ```sh
-sudo pacman -U ./black-adders-profiler-0.4.10-1-any.pkg.tar.zst
+sudo pacman -U ./black-adders-profiler-0.4.11-1-any.pkg.tar.zst
 ```
 
 The package adds Profiler to the application menu and applies udev rules to connected X52 Pro devices and `uinput`. Run Profiler from your desktop session as a regular user. On Wayland, the Tk window requires XWayland (`xorg-xwayland`). If the input monitor still shows the X52 Pro as disconnected, reconnect the joystick. To uninstall Profiler, run `sudo pacman -R black-adders-profiler`.
 
 ### Other Linux distributions
 
-Install Python 3.10 or later with Tk support, extract `black-adders-profiler-0.4.10-linux.tar.gz`, and run `./install.sh` from the extracted folder. The script adds Profiler to your application menu. Profiler uses the Linux kernel's built-in HID support. On systems that use udev and logind, run the following commands to set up device access.
+Install Python 3.10 or later with Tk support, extract `black-adders-profiler-0.4.11-linux.tar.gz`, and run `./install.sh` from the extracted folder. The script adds Profiler to your application menu. Profiler uses the Linux kernel's built-in HID support. On systems that use udev and logind, run the following commands to set up device access.
 
 ```sh
 sudo install -m 0644 70-black-adders-profiler.rules /etc/udev/rules.d/

@@ -303,7 +303,8 @@ def _windows_wait_command(installer):
     script = ("try {\n"
               f"$p = Get-Process -Id {os.getpid()} -ErrorAction SilentlyContinue\n"
               "if ($null -ne $p -and -not $p.WaitForExit(60000)) { exit 1 }\n"
-              f"$setup = Start-Process -FilePath {literal(installer)} -ArgumentList '--skip-vjoy' -PassThru -ErrorAction Stop\n"
+              f"$setup = Start-Process -FilePath {literal(installer)} -ArgumentList '--skip-vjoy' "
+              f"-WorkingDirectory {literal(powershell.parent)} -PassThru -ErrorAction Stop\n"
               "$setup.WaitForExit()\n"
               "exit $setup.ExitCode\n"
               "} finally {\n")
@@ -319,10 +320,13 @@ def start_install(update, path):
     """Start the platform installer, waiting for this app to exit on Windows."""
     command = install_command(update, path)
     flags = 0
+    working_directory = None
     if update.kind == "windows":
         command = _windows_wait_command(command[0])
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        # A live process prevents Windows from renaming its current directory.
+        working_directory = Path(command[0]).parent
     try:
-        return subprocess.Popen(command, stdin=subprocess.DEVNULL, creationflags=flags)
+        return subprocess.Popen(command, stdin=subprocess.DEVNULL, creationflags=flags, cwd=working_directory)
     except OSError:
         raise UpdateError("install_failed") from None

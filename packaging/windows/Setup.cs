@@ -392,6 +392,76 @@ internal static class Setup
         catch (UnauthorizedAccessException) { }
     }
 
+    private const int SharingViolation = unchecked((int)0x80070020);
+
+    private static IOException MoveError(string source, string destination, Exception error)
+    {
+        return new IOException("Přesun z „" + source + "“ do „" + destination + "“ se nezdařil. "
+            + error.Message, error);
+    }
+
+    private static void MoveInstallEntry(string source, string destination)
+    {
+        try
+        {
+            if ((File.GetAttributes(source) & FileAttributes.Directory) != 0)
+                Directory.Move(source, destination);
+            else
+                File.Move(source, destination);
+        }
+        catch (IOException error) { throw MoveError(source, destination, error); }
+        catch (UnauthorizedAccessException error) { throw MoveError(source, destination, error); }
+    }
+
+    private static void MoveInstallEntries(string source, string destination,
+        List<KeyValuePair<string, string>> moves)
+    {
+        foreach (string entry in Directory.GetFileSystemEntries(source))
+        {
+            string target = Path.Combine(destination, Path.GetFileName(entry));
+            MoveInstallEntry(entry, target);
+            moves.Add(new KeyValuePair<string, string>(entry, target));
+        }
+    }
+
+    private static void InstallInPlace(string location, string stage, string backup, Action register,
+        out bool keepRecoveryFiles)
+    {
+        keepRecoveryFiles = false;
+        EnsureOwned(location, false);
+        Directory.CreateDirectory(backup);
+        var moves = new List<KeyValuePair<string, string>>();
+        try
+        {
+            MoveInstallEntries(location, backup, moves);
+            MoveInstallEntries(stage, location, moves);
+            register();
+        }
+        catch (Exception error)
+        {
+            keepRecoveryFiles = true;
+            var rollbackErrors = new List<Exception>();
+            for (int index = moves.Count - 1; index >= 0; index--)
+            {
+                KeyValuePair<string, string> move = moves[index];
+                try { MoveInstallEntry(move.Value, move.Key); }
+                catch (Exception rollbackError) { rollbackErrors.Add(rollbackError); }
+            }
+            if (rollbackErrors.Count != 0)
+            {
+                string rollbackMessage = rollbackErrors[0].Message;
+                rollbackErrors.Insert(0, error);
+                throw new IOException("Aktualizace se nezdařila a původní instalaci se nepodařilo úplně obnovit. "
+                    + error.Message + " " + rollbackMessage + " Záložní složky: " + backup + " a " + stage,
+                    new AggregateException(rollbackErrors));
+            }
+            keepRecoveryFiles = false;
+            DeleteStagingFolder(backup);
+            throw;
+        }
+        DeleteStagingFolder(backup);
+    }
+
     private static bool Install(InstallOptions options, bool quiet, bool skipVJoy, out string vJoyStatus, out bool restart)
     {
         string location = options.Location;
@@ -410,6 +480,7 @@ internal static class Setup
             throw new IOException("Do zvolené složky nelze zapisovat. Vyber jinou složku nebo spusť instalátor jako správce pod svým účtem.", error);
         }
 
+        bool keepRecoveryFiles = false;
         try
         {
             using (Stream resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
@@ -420,12 +491,25 @@ internal static class Setup
             CheckDestination(location, previous);
             EnsureClosed(location);
             if (relocate) EnsureClosed(previous);
+            if (Directory.Exists(location))
+            {
+                try { Directory.Move(location, backup); }
+                catch (IOException error)
+                {
+                    if (error.HResult != SharingViolation || (previous != null && !SamePath(previous, location)))
+                        throw MoveError(location, backup, error);
+                    // Older updaters wait here with the installation root as their working directory.
+                    InstallInPlace(location, stage, backup, delegate { RegisterInstallation(options); },
+                        out keepRecoveryFiles);
+                    return true;
+                }
+                catch (UnauthorizedAccessException error) { throw MoveError(location, backup, error); }
+            }
             bool staged = false;
             try
             {
-                if (Directory.Exists(location)) Directory.Move(location, backup);
-                if (relocate) Directory.Move(previous, previousBackup);
-                Directory.Move(stage, location);
+                if (relocate) MoveInstallEntry(previous, previousBackup);
+                MoveInstallEntry(stage, location);
                 staged = true;
                 RegisterInstallation(options);
             }
@@ -442,7 +526,7 @@ internal static class Setup
         }
         finally
         {
-            DeleteStagingFolder(stage);
+            if (!keepRecoveryFiles) DeleteStagingFolder(stage);
         }
     }
 

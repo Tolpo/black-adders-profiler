@@ -188,4 +188,17 @@ class InstallerTests(unittest.TestCase):
         self.assertIn("Get-Process -Id 547", script)
         self.assertLess(script.index("$p.WaitForExit("), script.index("Start-Process"))
         self.assertIn(r"'C:\My folder''s O’’Connor\setup.exe'", script)
+        self.assertIn(f"-WorkingDirectory '{Path(command[0]).parent}'", script)
         self.assertIn("$setup.WaitForExit()", script)
+
+    def test_windows_update_waiter_uses_a_directory_outside_the_installation(self):
+        setup = self.directory / _update("windows").name
+        powershell = self.directory / "system" / "powershell.exe"
+        command = (str(powershell), "-EncodedCommand", "script")
+        with patch.object(updates, "install_command", return_value=(str(setup), "--skip-vjoy")), \
+                patch.object(updates, "_windows_wait_command", return_value=command), \
+                patch.object(updates.subprocess, "Popen") as launch:
+            updates.start_install(_update("windows"), setup)
+        launch.assert_called_once_with(command, stdin=updates.subprocess.DEVNULL,
+                                       creationflags=getattr(updates.subprocess, "CREATE_NO_WINDOW", 0),
+                                       cwd=powershell.parent)
